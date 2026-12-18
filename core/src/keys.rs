@@ -1,8 +1,7 @@
 //! prod.keys / title.keys (`name = hex`). Keys missing from the file are derived
 //! from master keys + sources, the same way hactool does.
+use crate::crypto::ecb_dec;
 use crate::io::bad;
-use aes::Aes128;
-use aes::cipher::{BlockDecrypt, KeyInit, generic_array::GenericArray};
 use std::collections::HashMap;
 use std::io;
 
@@ -44,6 +43,11 @@ impl Keys {
 
     pub fn title_key(&self, rights_id: &[u8; 16]) -> Option<[u8; 16]> {
         self.titles.get(rights_id).copied()
+    }
+
+    /// Adds a key from a ticket inside the NSP; title.keys wins when both have it.
+    pub fn add_title_key(&mut self, rights_id: [u8; 16], key: [u8; 16]) {
+        self.titles.entry(rights_id).or_insert(key);
     }
 
     pub fn title_key_count(&self) -> usize {
@@ -134,12 +138,6 @@ fn hex(s: &str) -> io::Result<Vec<u8>> {
         .step_by(2)
         .map(|i| u8::from_str_radix(&s[i..i + 2], 16).or_else(|_| bad("bad hex")))
         .collect()
-}
-
-fn ecb_dec(key: &[u8; 16], block: &[u8; 16]) -> [u8; 16] {
-    let mut b = GenericArray::clone_from_slice(block);
-    Aes128::new(GenericArray::from_slice(key)).decrypt_block(&mut b);
-    b.into()
 }
 
 fn generate_kek(src: &[u8; 16], master: &[u8; 16], kek_seed: &[u8; 16], key_seed: &[u8; 16]) -> [u8; 16] {

@@ -1,4 +1,4 @@
-use std::{fs::File, io, path::Path, sync::Arc};
+use std::{fs::File, io, io::Write, path::Path, sync::Arc};
 
 pub fn bad<T>(msg: impl Into<String>) -> io::Result<T> {
     Err(io::Error::new(io::ErrorKind::InvalidData, msg.into()))
@@ -10,6 +10,27 @@ pub fn u32le(b: &[u8], o: usize) -> u32 {
 
 pub fn u64le(b: &[u8], o: usize) -> u64 {
     u64::from_le_bytes(b[o..o + 8].try_into().unwrap())
+}
+
+/// Errors unless `[pos, pos+len)` fits inside `total`.
+pub fn check_window(pos: u64, len: u64, total: u64) -> io::Result<()> {
+    match pos.checked_add(len) {
+        Some(end) if end <= total => Ok(()),
+        _ => bad(format!("range {pos:#x}+{len:#x} past end {total:#x}")),
+    }
+}
+
+/// Random-access byte source: a raw file window or a decrypted NCA section.
+pub trait Storage: Clone {
+    fn len(&self) -> u64;
+    fn read_at(&self, pos: u64, buf: &mut [u8]) -> io::Result<()>;
+    fn slice(&self, offset: u64, len: u64) -> io::Result<Self>;
+
+    fn read_vec(&self, pos: u64, n: usize) -> io::Result<Vec<u8>> {
+        let mut v = vec![0; n];
+        self.read_at(pos, &mut v)?;
+        Ok(v)
+    }
 }
 
 /// A window `[offset, offset+len)` of a shared file, read with positional reads
@@ -30,32 +51,44 @@ impl SubFile {
         let len = file.metadata()?.len();
         Ok(Self { file: Arc::new(file), offset: 0, len })
     }
+}
 
-    pub fn len(&self) -> u64 {
+impl Storage for SubFile {
+    fn len(&self) -> u64 {
         self.len
     }
 
-    pub fn slice(&self, offset: u64, len: u64) -> io::Result<Self> {
-        match offset.checked_add(len) {
-            Some(end) if end <= self.len => {
-                Ok(Self { file: self.file.clone(), offset: self.offset + offset, len })
-            }
-            _ => bad(format!("slice {offset:#x}+{len:#x} past end {:#x}", self.len)),
-        }
+    fn slice(&self, offset: u64, len: u64) -> io::Result<Self> {
+        check_window(offset, len, self.len)?;
+        Ok(Self { file: self.file.clone(), offset: self.offset + offset, len })
     }
 
-    pub fn read_at(&self, pos: u64, buf: &mut [u8]) -> io::Result<()> {
-        match pos.checked_add(buf.len() as u64) {
-            Some(end) if end <= self.len => read_exact_at(&self.file, self.offset + pos, buf),
-            _ => bad(format!("read {pos:#x}+{:#x} past end {:#x}", buf.len(), self.len)),
-        }
+    fn read_at(&self, pos: u64, buf: &mut [u8]) -> io::Result<()> {
+        check_window(pos, buf.len() as u64, self.len)?;
+        read_exact_at(&self.file, self.offset + pos, buf)
     }
+}
 
-    pub fn read_vec(&self, pos: u64, n: usize) -> io::Result<Vec<u8>> {
-        let mut v = vec![0; n];
-        self.read_at(pos, &mut v)?;
-        Ok(v)
+/// Rejects names that could escape the output folder (crafted RomFS/PFS0).
+pub fn safe_name(name: &str) -> io::Result<&str> {
+    if name.is_empty() || name == "." || name == ".." || name.contains(['/', '\\', '\0', ':']) {
+        return bad(format!("nome de arquivo inválido: {name:?}"));
     }
+    Ok(name)
+}
+
+/// Streams `src[start..start+len]` into a new file at `path`, `buf.len()` bytes at a time.
+pub fn copy_out<S: Storage>(src: &S, start: u64, len: u64, path: &Path, buf: &mut [u8]) -> io::Result<()> {
+    check_window(start, len, src.len())?;
+    let mut out = File::create(path)?;
+    let mut done = 0;
+    while done < len {
+        let n = (len - done).min(buf.len() as u64) as usize;
+        src.read_at(start + done, &mut buf[..n])?;
+        out.write_all(&buf[..n])?;
+        done += n as u64;
+    }
+    Ok(())
 }
 
 #[cfg(unix)]

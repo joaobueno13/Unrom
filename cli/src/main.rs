@@ -1,12 +1,15 @@
-use ersa_core::{container, io::SubFile, keys::Keys};
-use std::process::ExitCode;
+use ersa_core::{container, extract, io::Storage, io::SubFile, keys::Keys};
+use std::{path::Path, process::ExitCode, time::Instant};
 
-const USAGE: &str = "uso:\n  ersa-cli list <arquivo.nsp|xci>\n  ersa-cli keys <prod.keys> [title.keys]";
+const USAGE: &str = "uso:\n  ersa-cli list <arquivo.nsp|xci>\n  ersa-cli keys <prod.keys> [title.keys]\n  \
+                     ersa-cli extract <rom.nsp|xci> <saida> <prod.keys> [title.keys]";
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let result = match args.iter().map(String::as_str).collect::<Vec<_>>()[..] {
         ["list", path] => list(path),
+        ["extract", rom, out, prod] => run_extract(rom, out, prod, None),
+        ["extract", rom, out, prod, title] => run_extract(rom, out, prod, Some(title)),
         ["keys", prod] => keys(prod, None),
         ["keys", prod, title] => keys(prod, Some(title)),
         _ => {
@@ -32,9 +35,23 @@ fn list(path: &str) -> std::io::Result<()> {
     Ok(())
 }
 
-fn keys(prod: &str, title: Option<&str>) -> std::io::Result<()> {
+fn load_keys(prod: &str, title: Option<&str>) -> std::io::Result<Keys> {
     let title = title.map(std::fs::read_to_string).transpose()?;
-    let k = Keys::parse(&std::fs::read_to_string(prod)?, title.as_deref())?;
+    Keys::parse(&std::fs::read_to_string(prod)?, title.as_deref())
+}
+
+fn run_extract(rom: &str, out: &str, prod: &str, title: Option<&str>) -> std::io::Result<()> {
+    let mut k = load_keys(prod, title)?;
+    let t = Instant::now();
+    let st = extract::extract_base(Path::new(rom), Path::new(out), &mut k)?;
+    let secs = t.elapsed().as_secs_f64();
+    let mb = st.bytes as f64 / 1048576.0;
+    println!("{} arquivos, {mb:.1} MiB em {secs:.1}s ({:.0} MiB/s)", st.files, mb / secs.max(0.001));
+    Ok(())
+}
+
+fn keys(prod: &str, title: Option<&str>) -> std::io::Result<()> {
+    let k = load_keys(prod, title)?;
     println!("header_key: {}", if k.header_key().is_some() { "ok" } else { "FALTANDO" });
     let gens: Vec<String> = (0..ersa_core::keys::MAX_GEN)
         .filter(|&g| k.key_area_key_app(g).is_some() && k.titlekek(g).is_some())

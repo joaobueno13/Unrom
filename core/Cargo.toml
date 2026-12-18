@@ -5,3 +5,5 @@ edition = "2024"
 
 [dependencies]
 aes = "0.8"
+ctr = "0.9"
+xts-mode = "0.5"

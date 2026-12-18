@@ -1,9 +1,9 @@
 //! Opens an NSP or XCI and returns the files that hold the NCAs.
-use crate::io::{SubFile, bad, u64le};
+use crate::io::{Storage, SubFile, bad, u64le};
 use crate::pfs::{Entry, read_hfs0, read_pfs0};
 use std::io;
 
-pub fn open(f: &SubFile) -> io::Result<Vec<Entry>> {
+pub fn open(f: &SubFile) -> io::Result<Vec<Entry<SubFile>>> {
     if f.len() >= 4 && f.read_vec(0, 4)? == b"PFS0" {
         return read_pfs0(f);
     }

@@ -1,21 +1,21 @@
 //! PFS0 (NSP, ExeFS) and HFS0 (XCI partitions): same layout, different entry size.
-use crate::io::{SubFile, bad, u32le, u64le};
+use crate::io::{Storage, bad, u32le, u64le};
 use std::io;
 
-pub struct Entry {
+pub struct Entry<S> {
     pub name: String,
-    pub data: SubFile,
+    pub data: S,
 }
 
-pub fn read_pfs0(f: &SubFile) -> io::Result<Vec<Entry>> {
+pub fn read_pfs0<S: Storage>(f: &S) -> io::Result<Vec<Entry<S>>> {
     read_partition(f, b"PFS0", 0x18)
 }
 
-pub fn read_hfs0(f: &SubFile) -> io::Result<Vec<Entry>> {
+pub fn read_hfs0<S: Storage>(f: &S) -> io::Result<Vec<Entry<S>>> {
     read_partition(f, b"HFS0", 0x40)
 }
 
-fn read_partition(f: &SubFile, magic: &[u8; 4], entry_size: usize) -> io::Result<Vec<Entry>> {
+fn read_partition<S: Storage>(f: &S, magic: &[u8; 4], entry_size: usize) -> io::Result<Vec<Entry<S>>> {
     let kind = String::from_utf8_lossy(magic);
     if f.len() < 0x10 {
         return bad(format!("{kind}: file too small"));
@@ -56,6 +56,7 @@ fn read_partition(f: &SubFile, magic: &[u8; 4], entry_size: usize) -> io::Result
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
+    use crate::io::SubFile;
 
     /// Builds a PFS0/HFS0 image from (name, contents) pairs.
     pub fn build(magic: &[u8; 4], entry_size: usize, files: &[(&str, &[u8])]) -> Vec<u8> {
