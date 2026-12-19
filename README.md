@@ -1,8 +1,16 @@
 # ERSA
 
-App Android que extrai as pastas `romfs` e `exefs` de arquivos `.nsp` e `.xci`, com update e DLCs. Funciona sem internet.
+App Android que extrai as pastas `romfs` e `exefs` de arquivos `.nsp` e `.xci` do Nintendo Switch, com update e DLCs. Funciona sem internet.
 
-O ERSA não traz nem baixa jogos ou keys. Ele é para dumps feitos por você, dos jogos que você tem, com as keys do seu próprio console. Projeto independente, sem ligação com a Nintendo.
+> [!IMPORTANT]
+> **Traga as suas próprias ROMs e keys.** O ERSA não inclui, não baixa e não indica onde conseguir jogos ou keys. Ele é para dumps feitos por você, dos jogos que você comprou, com as keys do seu próprio console. Pedidos de jogos, keys ou links serão fechados.
+
+## Sobre o projeto
+
+- **Feito quase 100% com IA.** O código, os testes e os textos foram escritos quase todos pelo Claude, da Anthropic. Eu decidi o que o app deveria fazer e testei no meu celular.
+- **Nasceu da curiosidade.** Publiquei porque pode ajudar outras pessoas.
+- **Ainda não está completo.** Foi testado com poucos jogos e em um só aparelho. Alguns jogos podem falhar; veja os [limites](#limites).
+- **Sem promessa de continuação.** Você pode [relatar erros](#relatar-erros), mas não é certo que eles serão corrigidos nem que o app continuará sendo desenvolvido. A licença permite que você faça a sua própria versão.
 
 ## Instalar
 
@@ -31,6 +39,16 @@ Enquanto extrai, tudo fica em `ersa-incompleto/`, e só vai para o lugar final q
 - Não abre `.nsz` nem `.xcz`.
 - Não extrai jogos com romfs comprimido ou esparso; nesses casos mostra um erro.
 - Não confere os hashes do jogo: um dump com defeito pode gerar arquivos com defeito.
+
+## Relatar erros
+
+Abra uma *issue* no GitHub com:
+
+- a mensagem de erro completa, ou um print dela;
+- o modelo do aparelho e a versão do Android;
+- o formato do arquivo (`.nsp` ou `.xci`) e se usou update ou DLCs.
+
+**Nunca envie** keys, ROMs, arquivos extraídos dos jogos ou links para eles.
 
 ## Compilar
 
@@ -69,6 +87,10 @@ android\gradlew.bat -p android assembleRelease
 & "$env:ANDROID_HOME\build-tools\36.0.0\apksigner.bat" sign --ks "$HOME\ersa-release.jks" --out ersa-1.0.0.apk android\app\build\outputs\apk\release\app-release-unsigned.apk
 ```
 
+## Aviso legal
+
+Projeto independente e sem fins lucrativos, sem ligação com a Nintendo nem aprovação dela. Nintendo Switch é marca da Nintendo, citada aqui só para dizer com quais arquivos o app funciona. As regras sobre copiar jogos e abrir arquivos protegidos mudam de país para país: confira as do seu. Não distribua os arquivos extraídos; eles continuam pertencendo aos donos do jogo.
+
 ## Licença
 
-[MIT](LICENSE). As licenças das bibliotecas usadas estão em [licenses.txt](android/app/src/main/assets/licenses.txt). Os formatos foram implementados com base no [hactool](https://github.com/SciresM/hactool) e na documentação do [Switchbrew](https://switchbrew.org/wiki/NCA).
+[MIT](LICENSE), só para o código deste projeto. O app é fornecido como está, sem garantia. As licenças das bibliotecas usadas estão em [licenses.txt](android/app/src/main/assets/licenses.txt). Os formatos foram implementados com base no [hactool](https://github.com/SciresM/hactool), no comportamento do [Atmosphère](https://github.com/Atmosphere-NX/Atmosphere) e na documentação do [Switchbrew](https://switchbrew.org/wiki/NCA).

@@ -1,14 +1,54 @@
-/target
+# Nunca publicar: jogos, keys e tickets
 *.keys
 *.nsp
+*.nsz
 *.xci
-/out
-/android/.gradle
-/android/.kotlin
-/android/build
-/android/app/build
-/android/local.properties
+*.xcz
+*.nca
+*.ncz
+*.tik
+*.cert
+
+# Saída de extrações
+/out/
+romfs/
+exefs/
+ersa-incompleto/
+
+# Assinatura do app e senhas
 *.jks
 *.keystore
+*.p12
+*.pem
+keystore.properties
+.env
+.env.*
+
+# APK prontos: vão na página de versões, não no repositório
 *.apk
+*.aab
 *.idsig
+
+# Rust
+/target/
+
+# Android e Gradle
+.gradle/
+.kotlin/
+.cxx/
+/android/build/
+/android/app/build/
+/android/app/src/main/jniLibs/
+local.properties
+*.hprof
+
+# Editores, sistema e ferramentas de IA
+.idea/
+*.iml
+.vscode/
+.DS_Store
+Thumbs.db
+desktop.ini
+*.log
+.superpowers/
+.claude/settings.local.json
