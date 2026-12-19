@@ -74,14 +74,14 @@ dependencies = [
 
 [[package]]
 name = "ersa-cli"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "ersa-core",
 ]
 
 [[package]]
 name = "ersa-core"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "aes",
  "ctr",
@@ -91,7 +91,7 @@ dependencies = [
 
 [[package]]
 name = "ersa-jni"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "ersa-core",
  "jni",
