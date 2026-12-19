@@ -68,7 +68,7 @@ fn common_ticket(t: &SubFile) -> io::Result<Option<([u8; 16], [u8; 16])>> {
 mod tests {
     use super::*;
     use crate::crypto::{ctr_apply, ecb_enc, xts_enc};
-    use crate::pfs::tests::build as build_pfs;
+    use crate::pfs::tests::{build as build_pfs, temp};
 
     const HK: [u8; 32] = [0x11; 32];
     const KAK: [u8; 16] = [0x22; 16];
@@ -89,41 +89,91 @@ mod tests {
         v
     }
 
-    fn build_nca(exefs: &[u8], romfs: &[u8]) -> Vec<u8> {
-        let (mut e, mut r) = (pad(exefs), pad(romfs));
+    const BASE_ID: u64 = 0x0100_0000_0000_1000;
+
+    /// Plaintext section plus how to encrypt it: `ctrs` = (start, upper counter half) runs.
+    /// The last run's counter is also the one stored in the FS header.
+    struct Sec {
+        fs: u8,
+        enc: u8,
+        off: u64,
+        len: u64,
+        body: Vec<u8>,
+        ctrs: Vec<(usize, u64)>,
+        extra: Vec<(usize, Vec<u8>)>,
+    }
+
+    fn exefs_sec(main: &[u8]) -> Sec {
+        let body = build_pfs(b"PFS0", 0x18, &[("main", main), ("main.npdm", b"NPDM")]);
+        Sec { fs: FS_PFS0, enc: 3, off: 0, len: body.len() as u64, body, ctrs: vec![(0, 0x1122)], extra: vec![] }
+    }
+
+    /// RomFS data sits 0x200 into the section, after the (fake) hash levels.
+    fn romfs_sec(romfs: &[u8]) -> Sec {
+        let body = [&[0xEE; 0x200], romfs].concat();
+        Sec { fs: FS_ROMFS, enc: 3, off: 0x200, len: romfs.len() as u64, body, ctrs: vec![(0, 0x55)], extra: vec![] }
+    }
+
+    fn build_nca(content: u8, id: u64, secs: Vec<Sec>) -> Vec<u8> {
         let mut h = vec![0u8; 0xC00];
         h[0x200..0x204].copy_from_slice(b"NCA3");
-        h[0x210..0x218].copy_from_slice(&0x0100_0000_0000_1000u64.to_le_bytes());
+        h[0x205] = content;
+        h[0x210..0x218].copy_from_slice(&id.to_le_bytes());
         h[0x320..0x330].copy_from_slice(&ecb_enc(&KAK, &CK));
-        let (s0, s1, s2) = (6u32, 6 + (e.len() / 0x200) as u32, 6 + ((e.len() + r.len()) / 0x200) as u32);
-        for (i, (a, b)) in [(s0, s1), (s1, s2)].into_iter().enumerate() {
-            h[0x240 + i * 0x10..][..4].copy_from_slice(&a.to_le_bytes());
-            h[0x244 + i * 0x10..][..4].copy_from_slice(&b.to_le_bytes());
+        let mut data = Vec::new();
+        for (i, s) in secs.into_iter().enumerate() {
+            let start = 0xC00 + data.len();
+            let mut body = pad(&s.body);
+            for (n, &(from, ctr)) in s.ctrs.iter().enumerate() {
+                let to = s.ctrs.get(n + 1).map_or(body.len(), |c| c.0);
+                ctr_apply(&CK, ctr, (start + from) as u64, &mut body[from..to]);
+            }
+            data.extend(body);
+            let mut put = |at: usize, v: &[u8]| h[at..at + v.len()].copy_from_slice(v);
+            put(0x240 + i * 0x10, &((start / 0x200) as u32).to_le_bytes());
+            put(0x244 + i * 0x10, &(((0xC00 + data.len()) / 0x200) as u32).to_le_bytes());
+            let f = 0x400 + i * 0x200;
+            let (hash, at) = if s.fs == FS_PFS0 { (2, 0x40) } else { (3, 0x90) };
+            put(f + 2, &[s.fs, hash, s.enc]);
+            if s.fs == FS_ROMFS {
+                put(f + 8, b"IVFC");
+            }
+            put(f + at, &s.off.to_le_bytes());
+            put(f + at + 8, &s.len.to_le_bytes());
+            put(f + 0x140, &s.ctrs.last().unwrap().1.to_le_bytes());
+            for (at, v) in &s.extra {
+                put(f + at, v);
+            }
         }
-        let f0 = 0x400;
-        h[f0 + 2..f0 + 5].copy_from_slice(&[FS_PFS0, 2, 3]);
-        h[f0 + 0x48..f0 + 0x50].copy_from_slice(&(exefs.len() as u64).to_le_bytes());
-        h[f0 + 0x140..f0 + 0x148].copy_from_slice(&0x1122u64.to_le_bytes());
-        let f1 = 0x600;
-        h[f1 + 2..f1 + 5].copy_from_slice(&[FS_ROMFS, 3, 3]);
-        h[f1 + 8..f1 + 12].copy_from_slice(b"IVFC");
-        h[f1 + 0x98..f1 + 0xA0].copy_from_slice(&(romfs.len() as u64).to_le_bytes());
-        h[f1 + 0x140..f1 + 0x148].copy_from_slice(&0x55u64.to_le_bytes());
-        ctr_apply(&CK, 0x1122, 0xC00, &mut e);
-        ctr_apply(&CK, 0x55, 0xC00 + e.len() as u64, &mut r);
         xts_enc(&HK, &mut h, 0);
-        [h, e, r].concat()
+        [h, data].concat()
     }
 
     fn run(tag: &str, romfs: &[u8]) -> (io::Result<Stats>, std::path::PathBuf) {
-        let exefs = build_pfs(b"PFS0", 0x18, &[("main", b"MAINCODE"), ("main.npdm", b"NPDM")]);
-        let nca = build_nca(&exefs, romfs);
+        let nca = build_nca(PROGRAM, BASE_ID, vec![exefs_sec(b"MAINCODE"), romfs_sec(romfs)]);
         let nsp = build_pfs(b"PFS0", 0x18, &[("p.nca", &nca)]);
         let rom = std::env::temp_dir().join(format!("ersa-nsp-{}-{tag}", std::process::id()));
         fs::write(&rom, nsp).unwrap();
         let out = rom.with_extension("out");
         let _ = fs::remove_dir_all(&out);
         (extract_base(&rom, &out, &mut keys()), out)
+    }
+
+    fn romfs_error(extra: (usize, Vec<u8>)) -> String {
+        let mut sec = romfs_sec(&romfs::tests::build("a", "s"));
+        sec.extra.push(extra);
+        let nca = Nca::open(temp(&build_nca(PROGRAM, BASE_ID, vec![sec])), &keys()).unwrap();
+        nca.section(FS_ROMFS).err().expect("section accepted").to_string()
+    }
+
+    #[test]
+    fn sparse_section_is_error() {
+        assert!(romfs_error((0x170, vec![1, 0])).contains("esparsa"));
+    }
+
+    #[test]
+    fn compressed_section_is_error() {
+        assert!(romfs_error((0x180, vec![1, 0, 0, 0, 0, 0, 0, 0])).contains("comprimida"));
     }
 
     #[test]
@@ -144,9 +194,9 @@ mod tests {
 
     #[test]
     fn wrong_header_key_is_clear_error() {
-        let nca = build_nca(&build_pfs(b"PFS0", 0x18, &[]), &romfs::tests::build("a", "s"));
+        let nca = build_nca(PROGRAM, BASE_ID, vec![exefs_sec(b"")]);
         let wrong = Keys::parse(&format!("header_key = {}\n", "00".repeat(32)), None).unwrap();
-        let err = Nca::open(crate::pfs::tests::temp(&nca), &wrong).err().unwrap();
+        let err = Nca::open(temp(&nca), &wrong).err().unwrap();
         assert!(err.to_string().contains("header_key"));
     }
 }

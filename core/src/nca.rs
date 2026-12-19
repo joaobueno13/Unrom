@@ -7,6 +7,8 @@ use std::io;
 pub const PROGRAM: u8 = 0;
 pub const FS_ROMFS: u8 = 0;
 pub const FS_PFS0: u8 = 1;
+const AES_CTR: u8 = 3;
+const AES_CTR_EX: u8 = 4;
 
 pub struct Nca {
     raw: SubFile,
@@ -61,6 +63,14 @@ impl Nca {
     /// First section of the given FS type, as a decrypted view of its data region
     /// (PFS0 for ExeFS, RomFS level of the IVFC tree for RomFS).
     pub fn section(&self, fs_type: u8) -> io::Result<Option<Section>> {
+        match self.raw_section(fs_type)? {
+            Some(s) if s.fsh[4] == AES_CTR_EX => bad("seção de update precisa da ROM base"),
+            Some(s) => s.whole.slice(s.off, s.len).map(Some),
+            None => Ok(None),
+        }
+    }
+
+    fn raw_section(&self, fs_type: u8) -> io::Result<Option<RawSection<'_>>> {
         for i in 0..4 {
             let start = u32le(&self.hdr, 0x240 + i * 0x10) as u64 * 0x200;
             let end = u32le(&self.hdr, 0x244 + i * 0x10) as u64 * 0x200;
@@ -73,23 +83,37 @@ impl Nca {
                 (FS_ROMFS, 3) if &fsh[8..12] == b"IVFC" => (u64le(fsh, 0x90), u64le(fsh, 0x98)),
                 (_, h) => return bad(format!("seção {i}: hash type {h} não suportado")),
             };
-            check_window(off, len, end - start)?;
+            if fsh[0x170..0x172] != [0, 0] {
+                return bad(format!("seção {i}: RomFS/ExeFS esparsa não suportada"));
+            }
+            if u64le(fsh, 0x180) != 0 {
+                return bad(format!("seção {i}: RomFS/ExeFS comprimida não suportada"));
+            }
             let key = match fsh[4] {
                 1 => None,
-                3 => Some(self.key.clone().or_else(bad)?),
+                AES_CTR | AES_CTR_EX => Some(self.key.clone().or_else(bad)?),
                 e => return bad(format!("seção {i}: criptografia {e} não suportada")),
             };
             check_window(start, end - start, self.raw.len())?;
-            return Ok(Some(Section {
+            let whole = Section {
                 raw: self.raw.clone(),
-                base: start + off,
-                len,
+                base: start,
+                len: end - start,
                 key,
                 ctr_upper: u64le(fsh, 0x140),
-            }));
+            };
+            return Ok(Some(RawSection { whole, off, len, fsh }));
         }
         Ok(None)
     }
+}
+
+/// A whole section; `off`/`len` locate its data region (virtual offsets in an update).
+struct RawSection<'a> {
+    whole: Section,
+    off: u64,
+    len: u64,
+    fsh: &'a [u8],
 }
 
 fn hex(b: &[u8]) -> String {
