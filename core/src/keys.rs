@@ -131,7 +131,7 @@ fn parse_lines(text: &str, file: &str) -> io::Result<Vec<(String, Vec<u8>)>> {
 }
 
 fn hex(s: &str) -> io::Result<Vec<u8>> {
-    if s.len() % 2 != 0 || !s.is_ascii() {
+    if !s.len().is_multiple_of(2) || !s.is_ascii() {
         return bad("bad hex");
     }
     (0..s.len())

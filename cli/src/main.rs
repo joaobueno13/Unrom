@@ -1,17 +1,25 @@
-use ersa_core::{container, extract, io::Storage, io::SubFile, keys::Keys};
-use std::{process::ExitCode, time::Instant};
+use ersa_core::{container, extract::{self, Job}, io::Storage, io::SubFile, keys::Keys};
+use std::{path::{Path, PathBuf}, process::ExitCode, time::Instant};
 
-const USAGE: &str = "uso:\n  ersa-cli list <arquivo.nsp|xci>\n  ersa-cli keys <prod.keys> [title.keys]\n  \
-                     ersa-cli extract <rom.nsp|xci> <saida> <prod.keys> [title.keys]";
+const USAGE: &str = "uso:
+  ersa-cli list <arquivo.nsp|xci>
+  ersa-cli keys <prod.keys> [title.keys]
+  ersa-cli extract <rom.nsp|xci> <saida> --keys <prod.keys> [--title-keys <title.keys>]
+           [--update <update.nsp>] [--dlc <dlc.nsp>]... [--merge-dlc]";
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let result = match args.iter().map(String::as_str).collect::<Vec<_>>()[..] {
         ["list", path] => list(path),
-        ["extract", rom, out, prod] => run_extract(rom, out, prod, None),
-        ["extract", rom, out, prod, title] => run_extract(rom, out, prod, Some(title)),
-        ["keys", prod] => keys(prod, None),
-        ["keys", prod, title] => keys(prod, Some(title)),
+        ["extract", ..] => match parse_extract(&args[1..]) {
+            Ok(a) => run_extract(a),
+            Err(e) => {
+                eprintln!("erro: {e}\n{USAGE}");
+                return ExitCode::from(2);
+            }
+        },
+        ["keys", prod] => keys(prod.as_ref(), None),
+        ["keys", prod, title] => keys(prod.as_ref(), Some(title.as_ref())),
         _ => {
             eprintln!("{USAGE}");
             return ExitCode::from(2);
@@ -35,23 +43,25 @@ fn list(path: &str) -> std::io::Result<()> {
     Ok(())
 }
 
-fn load_keys(prod: &str, title: Option<&str>) -> std::io::Result<Keys> {
+fn load_keys(prod: &Path, title: Option<&Path>) -> std::io::Result<Keys> {
     let title = title.map(std::fs::read_to_string).transpose()?;
     Keys::parse(&std::fs::read_to_string(prod)?, title.as_deref())
 }
 
-fn run_extract(rom: &str, out: &str, prod: &str, title: Option<&str>) -> std::io::Result<()> {
-    let mut k = load_keys(prod, title)?;
+fn run_extract(a: ExtractArgs) -> std::io::Result<()> {
+    let mut k = load_keys(&a.prod, a.title.as_deref())?;
     let t = Instant::now();
-    let job = extract::Job { rom: rom.into(), update: None, dlcs: vec![], out: out.into(), merge_dlc: false };
-    let st = extract::extract(&job, &mut k)?;
+    let st = extract::extract(&a.job, &mut k)?;
+    for p in &st.overwritten {
+        eprintln!("aviso: {} foi substituído por uma DLC", p.display());
+    }
     let secs = t.elapsed().as_secs_f64();
     let mb = st.bytes as f64 / 1048576.0;
     println!("{} arquivos, {mb:.1} MiB em {secs:.1}s ({:.0} MiB/s)", st.files, mb / secs.max(0.001));
     Ok(())
 }
 
-fn keys(prod: &str, title: Option<&str>) -> std::io::Result<()> {
+fn keys(prod: &Path, title: Option<&Path>) -> std::io::Result<()> {
     let k = load_keys(prod, title)?;
     println!("header_key: {}", if k.header_key().is_some() { "ok" } else { "FALTANDO" });
     let gens: Vec<String> = (0..ersa_core::keys::MAX_GEN)
@@ -63,4 +73,89 @@ fn keys(prod: &str, title: Option<&str>) -> std::io::Result<()> {
     println!("derivação conferida contra o arquivo: {checked} chaves, {} divergentes {mismatched:?}", mismatched.len());
     println!("title keys: {}", k.title_key_count());
     Ok(())
+}
+
+struct ExtractArgs {
+    job: Job,
+    prod: PathBuf,
+    title: Option<PathBuf>,
+}
+
+fn parse_extract(args: &[String]) -> Result<ExtractArgs, String> {
+    let (mut prod, mut title, mut update) = (None, None, None);
+    let (mut dlcs, mut paths, mut merge_dlc) = (Vec::new(), Vec::new(), false);
+    let mut it = args.iter();
+    while let Some(arg) = it.next() {
+        let slot = match arg.as_str() {
+            "--merge-dlc" => {
+                merge_dlc = true;
+                continue;
+            }
+            "--keys" => Some(&mut prod),
+            "--title-keys" => Some(&mut title),
+            "--update" => Some(&mut update),
+            "--dlc" => None,
+            a if a.starts_with("--") => return Err(format!("opção desconhecida: {a}")),
+            _ => {
+                paths.push(PathBuf::from(arg));
+                continue;
+            }
+        };
+        let value = it.next().filter(|v| !v.starts_with("--")).ok_or_else(|| format!("{arg} precisa de um arquivo"))?;
+        match slot {
+            Some(s) if s.is_some() => return Err(format!("{arg} repetido")),
+            Some(s) => *s = Some(PathBuf::from(value)),
+            None => dlcs.push(value.into()),
+        }
+    }
+    let mut paths = paths.into_iter();
+    let (Some(rom), Some(out)) = (paths.next(), paths.next()) else {
+        return Err("faltou <rom> ou <saida>".into());
+    };
+    if let Some(extra) = paths.next() {
+        return Err(format!("argumento a mais: {}", extra.display()));
+    }
+    let prod = prod.ok_or("faltou --keys prod.keys")?;
+    Ok(ExtractArgs { job: Job { rom, update, dlcs, out, merge_dlc }, prod, title })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn parse(line: &str) -> Result<ExtractArgs, String> {
+        parse_extract(&line.split(' ').map(String::from).collect::<Vec<_>>())
+    }
+
+    fn error(line: &str) -> String {
+        parse(line).err().expect("accepted")
+    }
+
+    #[test]
+    fn parses_all_flags() {
+        let a = parse("g.nsp out --keys p.keys --title-keys t.keys --update u.nsp --dlc b.nsp --dlc a.nsp --merge-dlc").unwrap();
+        assert_eq!((a.job.rom, a.job.out), ("g.nsp".into(), "out".into()));
+        assert_eq!((a.prod, a.title), ("p.keys".into(), Some("t.keys".into())));
+        assert_eq!(a.job.update, Some("u.nsp".into()));
+        assert_eq!(a.job.dlcs, [PathBuf::from("b.nsp"), "a.nsp".into()]);
+        assert!(a.job.merge_dlc);
+
+        let a = parse("--keys p.keys g.xci out").unwrap();
+        assert!(a.title.is_none() && a.job.update.is_none() && a.job.dlcs.is_empty() && !a.job.merge_dlc);
+    }
+
+    #[test]
+    fn keys_flag_is_required() {
+        assert!(error("g.nsp out").contains("--keys"));
+    }
+
+    #[test]
+    fn unknown_flag_and_missing_value_are_errors() {
+        assert!(error("g.nsp out --keys p.keys --dcl a.nsp").contains("--dcl"));
+        assert!(error("g.nsp out --keys").contains("--keys"));
+        assert!(error("g.nsp out --keys p.keys --update --merge-dlc").contains("--update"));
+        assert!(error("g.nsp out --keys p.keys --update a --update b").contains("--update"));
+        assert!(error("g.nsp --keys p.keys").contains("saida"));
+        assert!(error("g.nsp out extra --keys p.keys").contains("extra"));
+    }
 }

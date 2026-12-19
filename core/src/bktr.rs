@@ -40,14 +40,16 @@ impl Patched {
     pub fn new(patch: Section, base: Option<Section>, info: &[u8]) -> io::Result<Self> {
         let (entries, total) = read_table(&patch, &info[..0x20], 0x14)?;
         let relocs: Arc<[Reloc]> = entries
-            .chunks_exact(0x14)
+            .as_chunks::<0x14>().0
+            .iter()
             .map(|e| Reloc { virt: u64le(e, 0), phys: u64le(e, 8), from_patch: u32le(e, 0x10) != 0 })
             .collect();
         check_order(relocs.iter().map(|r| r.virt), total)?;
 
         let (entries, _) = read_table(&patch, &info[0x20..], 0x10)?;
         let subs: Arc<[Subsection]> = entries
-            .chunks_exact(0x10)
+            .as_chunks::<0x10>().0
+            .iter()
             .map(|e| Subsection { offset: u64le(e, 0), ctr: u32le(e, 0xC) })
             .collect();
         // The tables come right after the data and are not covered by the subsection counters.

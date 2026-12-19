@@ -21,6 +21,7 @@ pub fn check_window(pos: u64, len: u64, total: u64) -> io::Result<()> {
 }
 
 /// Random-access byte source: a raw file window or a decrypted NCA section.
+#[allow(clippy::len_without_is_empty)] // a window size, not a collection
 pub trait Storage: Clone {
     fn len(&self) -> u64;
     fn read_at(&self, pos: u64, buf: &mut [u8]) -> io::Result<()>;
