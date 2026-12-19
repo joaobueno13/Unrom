@@ -38,7 +38,7 @@ data class Ui(
 fun canExtract(hasProd: Boolean, s: Selection, state: State): Boolean =
     hasProd && s.rom != null && s.out != null && !state.active
 
-/** The system picker returns files in no useful order, and when merging the last DLC wins. */
+/** They come in the order they were tapped, and when merging the last DLC wins. */
 fun sortDlcs(dlcs: List<Picked>): List<Picked> = dlcs.sortedWith(compareBy(String.CASE_INSENSITIVE_ORDER) { it.name })
 
 class ExtractorViewModel(private val app: Application) : AndroidViewModel(app) {

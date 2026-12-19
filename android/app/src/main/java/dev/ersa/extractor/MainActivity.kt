@@ -51,7 +51,7 @@ class MainActivity : ComponentActivity() {
             MaterialTheme(colors()) {
                 val ui by model.ui.collectAsStateWithLifecycle()
                 var target by rememberSaveable { mutableStateOf<Target?>(null) }
-                var folder by rememberSaveable { mutableStateOf<String?>(Environment.getExternalStorageDirectory().path) }
+                var folder by rememberSaveable { mutableStateOf(volumes().singleOrNull()?.dir?.path) }
                 val actions = actions { target = it }
                 val screens = rememberSaveableStateHolder() // keeps the scroll position of the main screen
                 when (val open = target) {

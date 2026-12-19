@@ -34,5 +34,6 @@ class FolderTest {
         val volumes = listOf(Volume("Interna", root), Volume("SD", File("/storage/1A2B-3C4D")))
         assertEquals(root, parentFolder(File(root, "Download"), volumes))
         assertNull(parentFolder(root, volumes))
+        assertNull(parentFolder(File("/storage/9F9F-9F9F/jogos"), volumes)) // card removed
     }
 }

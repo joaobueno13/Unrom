@@ -4,6 +4,7 @@ import android.text.format.Formatter
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
@@ -115,7 +116,7 @@ private fun FolderList(
     }
     val list = entries
     when {
-        loading -> LinearProgressIndicator(modifier.fillMaxWidth())
+        loading -> Box(modifier) { LinearProgressIndicator(Modifier.fillMaxWidth()) } // or it fills the height
         list == null -> Text(stringResource(R.string.unreadable_folder), modifier, MaterialTheme.colorScheme.error)
         list.isEmpty() -> Text(stringResource(R.string.empty_folder), modifier)
         else -> LazyColumn(modifier) {
