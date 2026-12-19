@@ -17,14 +17,30 @@ const BUF: usize = 4 << 20;
 pub struct Stats {
     pub files: u64,
     pub bytes: u64,
-    /// Files replaced by a later DLC when merging.
+    /// Files that appeared more than once; the last one was kept.
     pub overwritten: Vec<PathBuf>,
+    /// The ROM also holds an update that `Job::update` did not ask for.
+    pub bundled_update: bool,
+}
+
+/// An opened input; `name` is what error messages call it.
+pub struct Input {
+    pub name: String,
+    pub file: SubFile,
+}
+
+impl Input {
+    pub fn open(path: &Path) -> io::Result<Self> {
+        let name = path.display().to_string();
+        let file = in_file(&name, SubFile::open(path))?;
+        Ok(Self { name, file })
+    }
 }
 
 pub struct Job {
-    pub rom: PathBuf,
-    pub update: Option<PathBuf>,
-    pub dlcs: Vec<PathBuf>,
+    pub rom: Input,
+    pub update: Option<Input>,
+    pub dlcs: Vec<Input>,
     pub out: PathBuf,
     /// Put every DLC in `out/romfs` instead of `out/dlc/<title id>/romfs`.
     pub merge_dlc: bool,
@@ -40,27 +56,27 @@ pub fn extract(job: &Job, keys: &mut Keys) -> io::Result<Stats> {
         }
     }
 
-    let base = in_file(&job.rom, base_program(open_ncas(&job.rom, keys)?))?;
-    let base_romfs = in_file(&job.rom, base.section(FS_ROMFS))?;
+    let (base, has_update) = in_file(&job.rom.name, base_program(open_ncas(&job.rom, keys)?))?;
+    let base_romfs = in_file(&job.rom.name, base.section(FS_ROMFS))?;
     let mut game = Game::default();
     if let Some(p) = &job.update {
         let ncas = open_ncas(p, keys)?;
-        game = in_file(p, open_update(ncas, &base, base_romfs.is_some()))?;
+        game = in_file(&p.name, open_update(ncas, &base, base_romfs.is_some()))?;
     }
     // Whatever the update does not bring comes from the base.
     if game.exefs.is_none() {
-        game.exefs = in_file(&job.rom, open_exefs(&base))?;
+        game.exefs = in_file(&job.rom.name, open_exefs(&base))?;
     }
     if game.romfs.is_none() && game.patched.is_none() {
-        game.romfs = in_file(&job.rom, base_romfs.map(RomFs::open).transpose())?;
+        game.romfs = in_file(&job.rom.name, base_romfs.map(RomFs::open).transpose())?;
     }
     let mut dlcs = Vec::new();
     for p in &job.dlcs {
-        dlcs.extend(in_file(p, open_dlcs(open_ncas(p, keys)?, base.program_id))?);
+        dlcs.extend(in_file(&p.name, open_dlcs(open_ncas(p, keys)?, base.program_id))?);
     }
 
     let mut buf = vec![0u8; BUF];
-    let mut st = Stats::default();
+    let mut st = Stats { bundled_update: has_update && job.update.is_none(), ..Stats::default() };
     let romfs_dir = job.out.join("romfs");
     if let Some(files) = game.exefs {
         let dir = job.out.join("exefs");
@@ -88,14 +104,14 @@ pub fn extract(job: &Job, keys: &mut Keys) -> io::Result<Stats> {
 }
 
 /// Prefixes an error with the input file it came from.
-fn in_file<T>(path: &Path, r: io::Result<T>) -> io::Result<T> {
-    r.map_err(|e| io::Error::new(e.kind(), format!("{}: {e}", path.display())))
+fn in_file<T>(name: &str, r: io::Result<T>) -> io::Result<T> {
+    r.map_err(|e| io::Error::new(e.kind(), format!("{name}: {e}")))
 }
 
 /// Every NCA in an NSP/XCI; title keys from its tickets are added to `keys`.
-fn open_ncas(path: &Path, keys: &mut Keys) -> io::Result<Vec<Nca>> {
+fn open_ncas(input: &Input, keys: &mut Keys) -> io::Result<Vec<Nca>> {
     let mut open = || {
-        let entries = container::open(&SubFile::open(path)?)?;
+        let entries = container::open(&input.file)?;
         for t in entries.iter().filter(|e| e.name.ends_with(".tik")) {
             if let Some((rid, key)) = common_ticket(&t.data)? {
                 keys.add_title_key(rid, key);
@@ -103,15 +119,19 @@ fn open_ncas(path: &Path, keys: &mut Keys) -> io::Result<Vec<Nca>> {
         }
         entries.into_iter().filter(|e| e.name.ends_with(".nca")).map(|e| Nca::open(e.data, keys)).collect()
     };
-    in_file(path, open())
+    in_file(&input.name, open())
 }
 
+/// The base program, and whether an update for it came along.
 /// Several base programs = multi-program title; the main one has the lowest id.
-fn base_program(ncas: Vec<Nca>) -> io::Result<Nca> {
-    match ncas.into_iter().filter(|n| n.content_type == PROGRAM && !n.is_patch()).min_by_key(|n| n.program_id) {
-        Some(n) => Ok(n),
-        None => bad("nenhum programa base encontrado (é um update ou uma DLC?)"),
-    }
+fn base_program(ncas: Vec<Nca>) -> io::Result<(Nca, bool)> {
+    let (patches, bases): (Vec<_>, Vec<_>) =
+        ncas.into_iter().filter(|n| n.content_type == PROGRAM).partition(Nca::is_patch);
+    let Some(base) = bases.into_iter().min_by_key(|n| n.program_id) else {
+        return bad("nenhum programa base encontrado (é um update ou uma DLC?)");
+    };
+    let has_update = patches.iter().any(|n| n.program_id == base.program_id);
+    Ok((base, has_update))
 }
 
 /// What to write for the game itself; at most one of `romfs` and `patched` is set.
@@ -274,12 +294,12 @@ mod tests {
         d
     }
 
-    fn nsp(dir: &Path, name: &str, ncas: &[Vec<u8>]) -> PathBuf {
+    fn nsp(dir: &Path, name: &str, ncas: &[Vec<u8>]) -> Input {
         let names: Vec<_> = (0..ncas.len()).map(|i| format!("{i}.nca")).collect();
         let files: Vec<_> = names.iter().map(String::as_str).zip(ncas.iter().map(Vec::as_slice)).collect();
         let path = dir.join(name);
         fs::write(&path, build_pfs(b"PFS0", 0x18, &files)).unwrap();
-        path
+        Input::open(&path).unwrap()
     }
 
     fn base_nca(romfs: &[u8]) -> Vec<u8> {
@@ -354,7 +374,7 @@ mod tests {
     fn extracts_exefs_and_romfs() {
         let d = dir("base");
         let st = extract(&job(&d, &base_nca(&base_romfs())), &mut keys()).unwrap();
-        assert_eq!(st, Stats { files: 4, bytes: 8 + 4 + 4 + 11, overwritten: vec![] });
+        assert_eq!(st, Stats { files: 4, bytes: 8 + 4 + 4 + 11, ..Stats::default() });
         assert_eq!(read(&d, "exefs/main"), b"MAINCODE");
         assert_eq!(read(&d, "exefs/main.npdm"), b"NPDM");
         assert_eq!(read(&d, "romfs/a.bin"), b"AAAA");
@@ -471,6 +491,26 @@ mod tests {
         let e = error(&Job { dlcs, merge_dlc: true, ..job(&d, &base_nca(&base_romfs())) });
         assert!(e.contains("dlc.nsp") && e.contains("outro jogo"), "{e}");
         assert!(!d.join("out").exists());
+    }
+
+    #[test]
+    fn bundled_update_is_reported() {
+        let d = dir("bundled");
+        let both = || nsp(&d, "both.nsp", &[update_nca(BASE_ID), base_nca(&base_romfs())]);
+        let run = |job: Job| {
+            let _ = fs::remove_dir_all(&job.out);
+            extract(&job, &mut keys()).unwrap().bundled_update
+        };
+        assert!(run(Job { rom: both(), ..job(&d, b"") }));
+        assert!(!run(Job { rom: both(), update: Some(both()), ..job(&d, b"") }));
+        assert!(!run(job(&d, &base_nca(&base_romfs()))));
+    }
+
+    #[test]
+    fn errors_use_the_input_name() {
+        let d = dir("name");
+        let rom = Input { name: "Meu Jogo.nsp".into(), file: temp(&[0; 0x300]) };
+        assert!(error(&Job { rom, ..job(&d, b"") }).starts_with("Meu Jogo.nsp: "));
     }
 
     #[test]

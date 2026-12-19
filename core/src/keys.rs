@@ -15,13 +15,14 @@ pub struct Keys {
 impl Keys {
     pub fn parse(prod: &str, title: Option<&str>) -> io::Result<Self> {
         let mut titles = HashMap::new();
-        for (name, val) in parse_lines(title.unwrap_or(""), "title.keys")? {
-            let (Ok(rid), Ok(key)) = (hex(&name)?.try_into(), val.try_into()) else {
-                return bad(format!("title.keys: bad entry {name}"));
+        for (line, name, val) in parse_lines(title.unwrap_or(""), "title.keys")? {
+            match (hex(&name).map(TryInto::try_into), val.try_into()) {
+                (Ok(Ok(rid)), Ok(key)) => titles.insert(rid, key),
+                _ => return bad(format!("title.keys:{line}: esperado `rights id = title key`")),
             };
-            titles.insert(rid, key);
         }
-        Ok(Self { raw: parse_lines(prod, "prod.keys")?.into_iter().collect(), titles })
+        let raw = parse_lines(prod, "prod.keys")?.into_iter().map(|(_, name, val)| (name, val)).collect();
+        Ok(Self { raw, titles })
     }
 
     fn get<const N: usize>(&self, name: &str) -> Option<[u8; N]> {
@@ -112,7 +113,7 @@ fn indexed(name: &str, i: u8) -> String {
     format!("{name}_{i:02x}")
 }
 
-fn parse_lines(text: &str, file: &str) -> io::Result<Vec<(String, Vec<u8>)>> {
+fn parse_lines(text: &str, file: &str) -> io::Result<Vec<(usize, String, Vec<u8>)>> {
     let mut out = Vec::new();
     for (n, line) in text.lines().enumerate() {
         let line = line.trim();
@@ -120,23 +121,23 @@ fn parse_lines(text: &str, file: &str) -> io::Result<Vec<(String, Vec<u8>)>> {
             continue;
         }
         let Some((name, val)) = line.split_once('=') else {
-            return bad(format!("{file}:{}: expected `name = hex`", n + 1));
+            return bad(format!("{file}:{}: esperado `nome = hex`", n + 1));
         };
         let val = hex(val.trim()).map_err(|_| {
-            io::Error::new(io::ErrorKind::InvalidData, format!("{file}:{}: bad hex", n + 1))
+            io::Error::new(io::ErrorKind::InvalidData, format!("{file}:{}: hex inválido", n + 1))
         })?;
-        out.push((name.trim().to_ascii_lowercase(), val));
+        out.push((n + 1, name.trim().to_ascii_lowercase(), val));
     }
     Ok(out)
 }
 
 fn hex(s: &str) -> io::Result<Vec<u8>> {
     if !s.len().is_multiple_of(2) || !s.is_ascii() {
-        return bad("bad hex");
+        return bad("hex inválido");
     }
     (0..s.len())
         .step_by(2)
-        .map(|i| u8::from_str_radix(&s[i..i + 2], 16).or_else(|_| bad("bad hex")))
+        .map(|i| u8::from_str_radix(&s[i..i + 2], 16).or_else(|_| bad("hex inválido")))
         .collect()
 }
 

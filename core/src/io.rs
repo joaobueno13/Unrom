@@ -16,7 +16,7 @@ pub fn u64le(b: &[u8], o: usize) -> u64 {
 pub fn check_window(pos: u64, len: u64, total: u64) -> io::Result<()> {
     match pos.checked_add(len) {
         Some(end) if end <= total => Ok(()),
-        _ => bad(format!("range {pos:#x}+{len:#x} past end {total:#x}")),
+        _ => bad(format!("trecho {pos:#x}+{len:#x} além do fim {total:#x} (arquivo incompleto?)")),
     }
 }
 

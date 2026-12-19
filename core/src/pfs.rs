@@ -18,11 +18,11 @@ pub fn read_hfs0<S: Storage>(f: &S) -> io::Result<Vec<Entry<S>>> {
 fn read_partition<S: Storage>(f: &S, magic: &[u8; 4], entry_size: usize) -> io::Result<Vec<Entry<S>>> {
     let kind = String::from_utf8_lossy(magic);
     if f.len() < 0x10 {
-        return bad(format!("{kind}: file too small"));
+        return bad(format!("{kind}: arquivo menor que o header"));
     }
     let hdr = f.read_vec(0, 0x10)?;
     if &hdr[0..4] != magic {
-        return bad(format!("{kind}: bad magic"));
+        return bad(format!("{kind}: magic inválido"));
     }
     let n = u32le(&hdr, 4) as usize;
     let str_size = u32le(&hdr, 8) as usize;
@@ -30,7 +30,7 @@ fn read_partition<S: Storage>(f: &S, magic: &[u8; 4], entry_size: usize) -> io::
         .checked_mul(entry_size)
         .and_then(|t| t.checked_add(str_size))
         .filter(|&t| 0x10 + t as u64 <= f.len())
-        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, format!("{kind}: header past end")))?;
+        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, format!("{kind}: header além do fim")))?;
     let table = f.read_vec(0x10, table_len)?;
     let strings = &table[n * entry_size..];
     let data_start = 0x10 + table_len as u64;
@@ -41,10 +41,10 @@ fn read_partition<S: Storage>(f: &S, magic: &[u8; 4], entry_size: usize) -> io::
             let name_bytes = strings
                 .get(u32le(e, 16) as usize..)
                 .and_then(|s| s.split(|&b| b == 0).next())
-                .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, format!("{kind}: bad name offset")))?;
+                .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, format!("{kind}: nome fora da tabela")))?;
             let off = data_start
                 .checked_add(u64le(e, 0))
-                .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, format!("{kind}: bad offset")))?;
+                .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, format!("{kind}: offset inválido")))?;
             Ok(Entry {
                 name: String::from_utf8_lossy(name_bytes).into_owned(),
                 data: f.slice(off, u64le(e, 8))?,

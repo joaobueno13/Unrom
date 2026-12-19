@@ -1,4 +1,4 @@
-use ersa_core::{container, extract::{self, Job}, io::Storage, io::SubFile, keys::Keys};
+use ersa_core::{container, extract::{self, Input, Job}, io::Storage, io::SubFile, keys::Keys};
 use std::{path::{Path, PathBuf}, process::ExitCode, time::Instant};
 
 const USAGE: &str = "uso:
@@ -50,10 +50,20 @@ fn load_keys(prod: &Path, title: Option<&Path>) -> std::io::Result<Keys> {
 
 fn run_extract(a: ExtractArgs) -> std::io::Result<()> {
     let mut k = load_keys(&a.prod, a.title.as_deref())?;
+    let job = Job {
+        rom: Input::open(&a.rom)?,
+        update: a.update.as_deref().map(Input::open).transpose()?,
+        dlcs: a.dlcs.iter().map(|p| Input::open(p)).collect::<Result<_, _>>()?,
+        out: a.out,
+        merge_dlc: a.merge_dlc,
+    };
     let t = Instant::now();
-    let st = extract::extract(&a.job, &mut k)?;
+    let st = extract::extract(&job, &mut k)?;
+    if st.bundled_update {
+        eprintln!("aviso: a ROM já traz um update; para aplicá-lo, passe o mesmo arquivo em --update");
+    }
     for p in &st.overwritten {
-        eprintln!("aviso: {} foi substituído por uma DLC", p.display());
+        eprintln!("aviso: havia mais de um {}; ficou o último", p.display());
     }
     let secs = t.elapsed().as_secs_f64();
     let mb = st.bytes as f64 / 1048576.0;
@@ -76,7 +86,11 @@ fn keys(prod: &Path, title: Option<&Path>) -> std::io::Result<()> {
 }
 
 struct ExtractArgs {
-    job: Job,
+    rom: PathBuf,
+    update: Option<PathBuf>,
+    dlcs: Vec<PathBuf>,
+    out: PathBuf,
+    merge_dlc: bool,
     prod: PathBuf,
     title: Option<PathBuf>,
 }
@@ -105,7 +119,7 @@ fn parse_extract(args: &[String]) -> Result<ExtractArgs, String> {
         match slot {
             Some(s) if s.is_some() => return Err(format!("{arg} repetido")),
             Some(s) => *s = Some(PathBuf::from(value)),
-            None => dlcs.push(value.into()),
+            None => dlcs.push(PathBuf::from(value)),
         }
     }
     let mut paths = paths.into_iter();
@@ -116,7 +130,7 @@ fn parse_extract(args: &[String]) -> Result<ExtractArgs, String> {
         return Err(format!("argumento a mais: {}", extra.display()));
     }
     let prod = prod.ok_or("faltou --keys prod.keys")?;
-    Ok(ExtractArgs { job: Job { rom, update, dlcs, out, merge_dlc }, prod, title })
+    Ok(ExtractArgs { rom, update, dlcs, out, merge_dlc, prod, title })
 }
 
 #[cfg(test)]
@@ -134,14 +148,14 @@ mod tests {
     #[test]
     fn parses_all_flags() {
         let a = parse("g.nsp out --keys p.keys --title-keys t.keys --update u.nsp --dlc b.nsp --dlc a.nsp --merge-dlc").unwrap();
-        assert_eq!((a.job.rom, a.job.out), ("g.nsp".into(), "out".into()));
+        assert_eq!((a.rom, a.out), ("g.nsp".into(), "out".into()));
         assert_eq!((a.prod, a.title), ("p.keys".into(), Some("t.keys".into())));
-        assert_eq!(a.job.update, Some("u.nsp".into()));
-        assert_eq!(a.job.dlcs, [PathBuf::from("b.nsp"), "a.nsp".into()]);
-        assert!(a.job.merge_dlc);
+        assert_eq!(a.update, Some("u.nsp".into()));
+        assert_eq!(a.dlcs, [PathBuf::from("b.nsp"), "a.nsp".into()]);
+        assert!(a.merge_dlc);
 
         let a = parse("--keys p.keys g.xci out").unwrap();
-        assert!(a.title.is_none() && a.job.update.is_none() && a.job.dlcs.is_empty() && !a.job.merge_dlc);
+        assert!(a.title.is_none() && a.update.is_none() && a.dlcs.is_empty() && !a.merge_dlc);
     }
 
     #[test]

@@ -12,18 +12,18 @@ pub fn open(f: &SubFile) -> io::Result<Vec<Entry<SubFile>>> {
         if f.len() >= base + 0x200 && f.read_vec(base + 0x100, 4)? == b"HEAD" {
             let root_off = base + u64le(&f.read_vec(base + 0x130, 8)?, 0);
             let Some(root_len) = f.len().checked_sub(root_off) else {
-                return bad("XCI: root partition past end");
+                return bad("XCI: partição raiz além do fim");
             };
             let secure = read_hfs0(&f.slice(root_off, root_len)?)?
                 .into_iter()
                 .find(|e| e.name == "secure");
             return match secure {
                 Some(s) => read_hfs0(&s.data),
-                None => bad("XCI: no secure partition"),
+                None => bad("XCI sem partição secure"),
             };
         }
     }
-    bad("not an NSP or XCI")
+    bad("não é um NSP nem XCI")
 }
 
 #[cfg(test)]
