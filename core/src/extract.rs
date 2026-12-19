@@ -98,17 +98,27 @@ pub fn extract(job: &Job, keys: &mut Keys, progress: &mut dyn FnMut(u64, u64) ->
     .fold(0, u64::saturating_add);
 
     let partial = job.out.join(PARTIAL);
-    if partial.exists() {
+    let partial_name = partial.display().to_string();
+    if let Ok(found) = fs::symlink_metadata(&partial) {
+        if !found.is_dir() {
+            // A link here leads to files that are not ours to delete.
+            return bad(format!("{partial_name} não é uma pasta criada pelo ERSA; mova ou renomeie"));
+        }
         // Left by a run that was killed; also frees the space it was using. Deleting thousands of
         // files can take minutes on a phone, so it can be cancelled too.
-        remove_tree(&partial, &mut || match progress(0, total) {
+        let removed = remove_tree(&partial, &mut || match progress(0, total) {
             true => Ok(()),
             false => Err(cancelled()),
-        })?;
+        });
+        match removed {
+            Err(e) if !is_cancelled(&e) => return in_file(&partial_name, Err(e)),
+            r => r?,
+        }
     }
-    fs::create_dir_all(&job.out)?;
+    let out_name = job.out.display().to_string();
+    in_file(&out_name, fs::create_dir_all(&job.out))?;
     if let Some(free_space) = job.free_space {
-        let free = free_space(&job.out)?;
+        let free = in_file(&out_name, free_space(&job.out))?;
         if free < total {
             return bad(format!("sem espaço: precisa de {total} bytes, há {free} livres"));
         }
@@ -120,7 +130,8 @@ pub fn extract(job: &Job, keys: &mut Keys, progress: &mut dyn FnMut(u64, u64) ->
     if let Err(e) = written {
         return Err(match fs::remove_dir_all(&partial) {
             Err(r) if r.kind() != io::ErrorKind::NotFound => {
-                io::Error::new(e.kind(), format!("{e}; sobrou {} ({r})", partial.display()))
+                // Not a plain cancellation any more: the user has to know what is taking up space.
+                io::Error::other(format!("{e}; sobrou {partial_name} ({r})"))
             }
             _ => e,
         });
@@ -164,7 +175,8 @@ fn publish(partial: &Path, out: &Path) -> io::Result<()> {
         }
     }
     for (i, sub) in done.iter().enumerate() {
-        if let Err(mut e) = fs::rename(partial.join(sub), out.join(sub)) {
+        let to = out.join(sub);
+        if let Err(mut e) = in_file(&to.display().to_string(), fs::rename(partial.join(sub), &to)) {
             for moved in &done[..i] {
                 if let Err(undo) = fs::rename(out.join(moved), partial.join(moved)) {
                     e = io::Error::new(e.kind(), format!("{e}; sobrou {} ({undo})", out.join(moved).display()));
@@ -208,6 +220,7 @@ impl Writer<'_> {
             self.stats.bytes += n as u64;
             self.report()?;
         }
+        in_file(&name, close(out))?;
         self.stats.files += 1;
         Ok(())
     }
@@ -218,6 +231,22 @@ impl Writer<'_> {
             false => Err(cancelled()),
         }
     }
+}
+
+/// Dropping a `File` hides errors, and a full disk may only show up when a file is closed.
+#[cfg(unix)]
+fn close(file: File) -> io::Result<()> {
+    use std::os::fd::IntoRawFd;
+    // SAFETY: `into_raw_fd` gave up ownership, so this is the only close.
+    match unsafe { libc::close(file.into_raw_fd()) } {
+        0 => Ok(()),
+        _ => Err(io::Error::last_os_error()),
+    }
+}
+
+#[cfg(not(unix))]
+fn close(_file: File) -> io::Result<()> {
+    Ok(())
 }
 
 fn cancelled() -> io::Error {
@@ -721,6 +750,49 @@ mod tests {
         extract(&job, &mut keys(), &mut |_, _| true).unwrap();
         assert_eq!(names_in_out(&d), ["exefs", "mine.txt", "romfs"]);
         assert!(!d.join("out/romfs/lixo.bin").exists());
+    }
+
+    #[test]
+    fn linked_leftover_is_not_followed() {
+        let d = dir("link");
+        let photos = d.join("photos");
+        fs::create_dir_all(&photos).unwrap();
+        fs::write(photos.join("a.jpg"), "keep").unwrap();
+        fs::create_dir_all(d.join("out")).unwrap();
+        let link = d.join("out").join(PARTIAL);
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(&photos, &link).unwrap();
+        #[cfg(windows)] // a junction needs no privilege, unlike a symlink
+        assert!(std::process::Command::new("cmd").args(["/C", "mklink", "/J"]).args([&link, &photos]).output().unwrap().status.success());
+        assert!(error(&job(&d, &base_nca(&base_romfs()))).contains(PARTIAL));
+        assert_eq!(fs::read(photos.join("a.jpg")).unwrap(), b"keep");
+    }
+
+    /// Only Windows lets a test hold a file so that it cannot be deleted.
+    #[cfg(windows)]
+    #[test]
+    fn cancel_that_leaves_files_behind_is_a_failure() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let d = dir("stuck");
+        let job = job(&d, &base_nca(&base_romfs()));
+        let mut held = None;
+        let e = extract(&job, &mut keys(), &mut |done, _| {
+            if done > 0 && held.is_none() {
+                let file = job.out.join(PARTIAL).join("held");
+                held = Some(fs::OpenOptions::new().write(true).create_new(true).share_mode(0).open(file).unwrap());
+            }
+            held.is_none()
+        })
+        .unwrap_err();
+        assert!(!is_cancelled(&e) && e.to_string().contains("cancelado; sobrou"), "{e}");
+    }
+
+    #[test]
+    fn output_errors_name_the_folder() {
+        let d = dir("bad-out");
+        fs::write(d.join("file"), "").unwrap();
+        let job = Job { out: d.join("file").join("sub"), ..job(&d, &base_nca(&base_romfs())) };
+        assert!(error(&job).contains("sub: "), "{}", error(&job));
     }
 
     #[test]

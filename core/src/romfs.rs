@@ -7,6 +7,10 @@ use std::{
 };
 
 const NONE: u32 = u32::MAX;
+/// Millions of entries; only stops corrupt sizes from using up the memory.
+const MAX_TABLE: u64 = 256 << 20;
+/// Longest path Android accepts; also bounds the memory a crafted tree can take.
+const MAX_PATH: usize = 4096;
 
 /// A parsed RomFS: every path and range is already validated, nothing is written yet.
 pub struct RomFs<S> {
@@ -23,9 +27,8 @@ impl<S: Storage> RomFs<S> {
         let h = r.read_vec(0, 0x50)?;
         let table = |o: usize| {
             let len = u64le(&h, o + 8);
-            // Entries are addressed by u32, so a larger table cannot be valid.
-            if len > r.len().min(NONE as u64) {
-                return bad("RomFS: tabela maior que a seção");
+            if len > r.len().min(MAX_TABLE) {
+                return bad("RomFS: tabela maior que a seção ou grande demais");
             }
             r.read_vec(u64le(&h, o), len as usize)
         };
@@ -42,6 +45,9 @@ impl<S: Storage> RomFs<S> {
         let (mut dirs, mut files) = (Vec::new(), Vec::new());
         let mut stack = vec![(0u32, PathBuf::new())];
         while let Some((d, path)) = stack.pop() {
+            if path.as_os_str().len() > MAX_PATH {
+                return bad("RomFS: caminho longo demais");
+            }
             let (de, _) = entry(&dir_table, d, 0x18)?;
             let mut f = u32le(de, 0xC);
             while f != NONE {
@@ -149,5 +155,22 @@ pub(crate) mod tests {
         h.extend(files);
         h.extend(data);
         h
+    }
+
+    #[test]
+    fn endless_nesting_is_error() {
+        let name = "d".repeat(200);
+        let mut dirs = Vec::new();
+        put(&mut dirs, &[0, NONE, 0x18, NONE, NONE, 0], "");
+        for i in 1..=30u32 {
+            let child = if i == 30 { NONE } else { 0x18 + i * (0x18 + 200) };
+            put(&mut dirs, &[0, NONE, child, NONE, NONE, 200], &name);
+        }
+        let mut image = Vec::new();
+        let fields = [0x50, 0x50, 0, 0x50, dirs.len(), 0x50, 0, 0x50, 0, 0x50 + dirs.len()];
+        fields.iter().for_each(|&f| image.extend((f as u64).to_le_bytes()));
+        image.extend(dirs);
+        let e = RomFs::open(crate::pfs::tests::temp(&image)).err().expect("accepted").to_string();
+        assert!(e.contains("caminho"), "{e}");
     }
 }

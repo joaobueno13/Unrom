@@ -78,6 +78,9 @@ pub fn safe_name(name: &str) -> io::Result<&str> {
     if name.is_empty() || name == "." || name == ".." || name.contains(['/', '\\', '\0', ':']) {
         return bad(format!("nome de arquivo inválido: {name:?}"));
     }
+    if name.len() > 255 {
+        return bad("nome de arquivo longo demais");
+    }
     Ok(name)
 }
 
@@ -102,4 +105,15 @@ fn read_exact_at(f: &File, mut pos: u64, mut buf: &mut [u8]) -> io::Result<()> {
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn names_longer_than_the_file_system_allows_are_rejected() {
+        assert!(safe_name(&"a".repeat(255)).is_ok());
+        assert!(safe_name(&"a".repeat(256)).is_err());
+    }
 }

@@ -36,7 +36,7 @@
     <string name="clear_item">Limpar %1$s</string>
 
     <string name="access_title">Acesso a todos os arquivos</string>
-    <string name="access_text">O ERSA grava milhares de arquivos direto na pasta de saída, e para isso o Android exige esta permissão. Ative-a para o ERSA na próxima tela, volte e toque em Extrair de novo.</string>
+    <string name="access_text">O ERSA grava milhares de arquivos direto na pasta de saída, e para isso o Android exige esta permissão. Ative-a para o ERSA na próxima tela e volte.</string>
     <string name="open_settings">Abrir configurações</string>
     <string name="not_now">Agora não</string>
 

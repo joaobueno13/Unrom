@@ -20,6 +20,7 @@ import java.io.IOException
 import java.util.concurrent.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.delay
@@ -68,15 +69,16 @@ class ExtractionService : Service() {
             .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "ersa:extraction")
         @Suppress("WakelockTimeout") // released below; a large game has no fixed time limit
         lock.acquire()
-        val poll = scope.launch { pollProgress() }
+        var poll: Job? = null
         val end = try {
-            extract(request)
+            // Polled only from the native call on: before it, the counters are the previous run's.
+            extract(request) { poll = scope.launch { pollProgress() } }
         } catch (_: CancellationException) {
             if (timedOut) State.Failed(getString(R.string.timed_out)) else State.Cancelled
         } catch (e: Exception) {
             State.Failed(e.message ?: getString(R.string.internal_error))
         } finally {
-            poll.cancelAndJoin() // or a late update could replace the final notification
+            poll?.cancelAndJoin() // or a late update could replace the final notification
             lock.release()
         }
         if (!timedOut) {
@@ -88,10 +90,11 @@ class ExtractionService : Service() {
         Extraction.publish(end)
     }
 
-    private fun extract(request: Request): State {
+    private fun extract(request: Request, onNativeStart: () -> Unit): State {
         val started = SystemClock.elapsedRealtime()
         val keys = KeyStore(filesDir)
         val prod = keys.prod ?: throw IOException(getString(R.string.missing_prod_keys))
+        val title = keys.title
         val uris = listOfNotNull(request.rom, request.update) + request.dlcs
         val names = uris.map(::displayName)
         val files = open(uris, names)
@@ -99,12 +102,13 @@ class ExtractionService : Service() {
             files.forEach(ParcelFileDescriptor::close)
             throw CancellationException()
         }
+        onNativeStart()
         val summary = Native.extract(
             files.map(ParcelFileDescriptor::detachFd).toIntArray(),
             names.toTypedArray(),
             request.update != null,
             prod,
-            keys.title,
+            title,
             request.out,
             request.mergeDlc,
         )
@@ -137,6 +141,7 @@ class ExtractionService : Service() {
             // Repeated because a cancel that lands just before the native call starts is reset by it.
             if (Extraction.cancelRequested) {
                 Native.cancel()
+                if (isActive && !timedOut) show(State.Cancelling)
                 continue
             }
             val (done, total) = Native.progress()

@@ -15,6 +15,9 @@ pub fn read_hfs0<S: Storage>(f: &S) -> io::Result<Vec<Entry<S>>> {
     read_partition(f, b"HFS0", 0x40)
 }
 
+/// Real tables have at most a few KB; this only stops corrupt sizes from using up the memory.
+const MAX_TABLE: usize = 16 << 20;
+
 fn read_partition<S: Storage>(f: &S, magic: &[u8; 4], entry_size: usize) -> io::Result<Vec<Entry<S>>> {
     let kind = String::from_utf8_lossy(magic);
     if f.len() < 0x10 {
@@ -29,8 +32,8 @@ fn read_partition<S: Storage>(f: &S, magic: &[u8; 4], entry_size: usize) -> io::
     let table_len = n
         .checked_mul(entry_size)
         .and_then(|t| t.checked_add(str_size))
-        .filter(|&t| 0x10 + t as u64 <= f.len())
-        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, format!("{kind}: header além do fim")))?;
+        .filter(|&t| t <= MAX_TABLE && 0x10 + t as u64 <= f.len())
+        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, format!("{kind}: tabela além do fim ou grande demais")))?;
     let table = f.read_vec(0x10, table_len)?;
     let strings = &table[n * entry_size..];
     let data_start = 0x10 + table_len as u64;
@@ -112,5 +115,14 @@ pub(crate) mod tests {
         assert!(read_pfs0(&temp(&img[..0x20])).is_err());
         assert!(read_pfs0(&temp(b"PFS0")).is_err());
         assert!(read_hfs0(&temp(&img)).is_err());
+    }
+
+    #[test]
+    fn absurd_table_is_error() {
+        let mut img = b"PFS0".to_vec();
+        img.extend(0u32.to_le_bytes());
+        img.extend((20u32 << 20).to_le_bytes());
+        img.resize(21 << 20, 0);
+        assert!(read_pfs0(&temp(&img)).is_err());
     }
 }

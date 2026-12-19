@@ -60,7 +60,8 @@ class Actions(
 
 @Composable
 fun ExtractorScreen(ui: Ui, actions: Actions) {
-    var askAccess by rememberSaveable { mutableStateOf(false) }
+    // Asked before anything is chosen: the system may restart the app when the access changes.
+    var askAccess by rememberSaveable { mutableStateOf(!actions.hasStorageAccess()) }
     val s = ui.selection
     val idle = !ui.state.active
 

@@ -66,8 +66,11 @@ class ExtractorScreenTest {
     }
 
     @Test
-    fun needsPermissionWhenRevoked() {
+    fun asksForAccessOnOpenAndAgainOnExtract() {
         show(hasAccess = false)
+        compose.onNodeWithText("Acesso a todos os arquivos").assertIsDisplayed()
+        compose.onNodeWithText("Agora não").performClick()
+        compose.onNodeWithText("Acesso a todos os arquivos").assertDoesNotExist()
         compose.onNodeWithTag("extract").performScrollTo().performClick()
         compose.onNodeWithText("Acesso a todos os arquivos").assertIsDisplayed()
         assertEquals(0, extracted)
