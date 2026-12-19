@@ -64,6 +64,7 @@ fun ExtractorScreen(ui: Ui, actions: Actions) {
     var askAccess by rememberSaveable { mutableStateOf(!actions.hasStorageAccess()) }
     val s = ui.selection
     val idle = !ui.state.active
+    fun withAccess(action: () -> Unit) = { if (actions.hasStorageAccess()) action() else askAccess = true }
 
     Scaffold { insets ->
         Column(
@@ -89,15 +90,15 @@ fun ExtractorScreen(ui: Ui, actions: Actions) {
                 if (ui.hasTitle) saved else stringResource(R.string.optional), idle && ui.hasProd, actions.pickTitle,
                 actions.removeTitle.takeIf { ui.hasTitle },
             )
-            Choice("rom", stringResource(R.string.rom), s.rom?.name ?: stringResource(R.string.rom_hint), idle, actions.pickRom)
+            Choice("rom", stringResource(R.string.rom), s.rom?.name ?: stringResource(R.string.rom_hint), idle, withAccess(actions.pickRom))
             Choice(
                 "update", stringResource(R.string.update),
-                s.update?.name ?: stringResource(R.string.optional), idle, actions.pickUpdate,
+                s.update?.name ?: stringResource(R.string.optional), idle, withAccess(actions.pickUpdate),
                 actions.clearUpdate.takeIf { s.update != null },
             )
             Choice(
                 "dlcs", stringResource(R.string.dlcs),
-                s.dlcs.joinToString { it.name }.ifEmpty { stringResource(R.string.optional) }, idle, actions.pickDlcs,
+                s.dlcs.joinToString { it.name }.ifEmpty { stringResource(R.string.optional) }, idle, withAccess(actions.pickDlcs),
                 actions.clearDlcs.takeIf { s.dlcs.isNotEmpty() },
             )
             Choice("out", stringResource(R.string.out), s.out ?: stringResource(R.string.out_hint), idle, actions.pickOut)
@@ -116,7 +117,7 @@ fun ExtractorScreen(ui: Ui, actions: Actions) {
             ui.error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
             if (idle) {
                 Button(
-                    onClick = { if (actions.hasStorageAccess()) actions.extract() else askAccess = true },
+                    onClick = withAccess(actions.extract),
                     Modifier.fillMaxWidth().testTag("extract"),
                     enabled = canExtract(ui.hasProd, s, ui.state),
                 ) { Text(stringResource(R.string.extract)) }

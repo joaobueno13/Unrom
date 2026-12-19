@@ -10,7 +10,7 @@ Precisa de Android 11 ou mais novo, em aparelho de 64 bits (`arm64-v8a`).
 
 1. Baixe o `.apk` da página de versões do projeto e abra no celular.
 2. Se o Android pedir, permita instalar apps dessa fonte.
-3. Ao abrir, ative **Acesso a todos os arquivos**. O app grava milhares de arquivos direto na pasta de saída, e o Android exige essa permissão para isso.
+3. Ao abrir, ative **Acesso a todos os arquivos**. O app lê os jogos e grava milhares de arquivos direto nas pastas do aparelho, e o Android exige essa permissão para isso.
 
 ## Usar
 

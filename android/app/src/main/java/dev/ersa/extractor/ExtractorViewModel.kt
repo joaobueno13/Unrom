@@ -43,6 +43,10 @@ fun sortDlcs(dlcs: List<Picked>): List<Picked> = dlcs.sortedWith(compareBy(Strin
 
 class ExtractorViewModel(private val app: Application) : AndroidViewModel(app) {
     private val keys = KeyStore(app.filesDir)
+
+    /** Once per run of the app: the permission dialog itself pauses and resumes the activity. */
+    var askedNotifications = false
+
     private val local = MutableStateFlow(
         Ui(keys.prod != null, keys.title != null, Selection(), Extraction.state.value, interruption()),
     )

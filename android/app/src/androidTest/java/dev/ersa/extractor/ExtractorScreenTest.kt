@@ -5,11 +5,13 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import java.io.File
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -98,5 +100,29 @@ class ExtractorScreenTest {
         show(state = State.Done(summary, 2000))
         compose.onNodeWithText("já traz um update", substring = true).performScrollTo().assertIsDisplayed()
         compose.onNodeWithText("romfs/sub/b.txt", substring = true).performScrollTo().assertIsDisplayed()
+    }
+
+    @Test
+    fun choosingTheRomNeedsAccess() {
+        show(hasAccess = false)
+        compose.onNodeWithText("Agora não").performClick()
+        compose.onNodeWithTag("rom").performScrollTo().performClick()
+        compose.onNodeWithText("Acesso a todos os arquivos").assertIsDisplayed()
+    }
+
+    @Test
+    fun browserShowsNspAndPicksSeveral() {
+        val dir = freshDir("browser-test")
+        File(dir, "a.nsp").writeText("1")
+        File(dir, "b.nsp").writeText("2")
+        var picked = emptyList<File>()
+        compose.setContent {
+            FileBrowser(listOf(Volume("Interna", dir)), dir, true, onFolder = {}, onPick = { picked = it }, onClose = {})
+        }
+        compose.waitUntil { compose.onAllNodesWithText("a.nsp").fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithText("a.nsp").performClick()
+        compose.onNodeWithText("b.nsp").performClick()
+        compose.onNodeWithText("Usar 2 arquivos").performClick()
+        assertEquals(listOf("a.nsp", "b.nsp"), picked.map { it.name })
     }
 }

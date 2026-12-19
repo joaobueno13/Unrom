@@ -7,6 +7,7 @@ import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.Environment
+import android.os.storage.StorageManager
 import android.provider.Settings
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.ManagedActivityResultLauncher
@@ -15,7 +16,6 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts.OpenDocument
 import androidx.activity.result.contract.ActivityResultContracts.OpenDocumentTree
-import androidx.activity.result.contract.ActivityResultContracts.OpenMultipleDocuments
 import androidx.activity.result.contract.ActivityResultContracts.RequestPermission
 import androidx.activity.viewModels
 import androidx.compose.foundation.isSystemInDarkTheme
@@ -26,13 +26,23 @@ import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import java.io.File
 
 private val ANY_FILE = arrayOf("*/*")
 
+/** What the file browser is open for. */
+private enum class Target { ROM, UPDATE, DLCS }
+
 class MainActivity : ComponentActivity() {
     private val model: ExtractorViewModel by viewModels()
+    private val notifications = registerForActivityResult(RequestPermission()) {}
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -40,37 +50,66 @@ class MainActivity : ComponentActivity() {
         setContent {
             MaterialTheme(colors()) {
                 val ui by model.ui.collectAsStateWithLifecycle()
-                ExtractorScreen(ui, actions())
+                var target by rememberSaveable { mutableStateOf<Target?>(null) }
+                var folder by rememberSaveable { mutableStateOf<String?>(Environment.getExternalStorageDirectory().path) }
+                val actions = actions { target = it }
+                val screens = rememberSaveableStateHolder() // keeps the scroll position of the main screen
+                when (val open = target) {
+                    null -> screens.SaveableStateProvider("main") { ExtractorScreen(ui, actions) }
+                    else -> FileBrowser(
+                        volumes = remember { volumes() },
+                        folder = folder?.let(::File),
+                        multiple = open == Target.DLCS,
+                        onFolder = { folder = it?.path },
+                        onPick = { files ->
+                            pick(open, files.map(Uri::fromFile))
+                            target = null
+                        },
+                        onClose = { target = null },
+                    )
+                }
             }
         }
     }
 
+    override fun onResume() {
+        super.onResume()
+        // Asked on opening, once the access screen is out of the way; refusing does not stop anything.
+        if (Build.VERSION.SDK_INT >= 33 && Environment.isExternalStorageManager() && !model.askedNotifications) {
+            model.askedNotifications = true
+            notifications.launch(Manifest.permission.POST_NOTIFICATIONS)
+        }
+    }
+
+    private fun pick(target: Target, files: List<Uri>) = when (target) {
+        Target.ROM -> model.pickRom(files.first())
+        Target.UPDATE -> model.pickUpdate(files.first())
+        Target.DLCS -> model.pickDlcs(files)
+    }
+
+    private fun volumes(): List<Volume> = getSystemService(StorageManager::class.java).storageVolumes.mapNotNull { v ->
+        v.directory?.takeIf(File::canRead)?.let { Volume(v.getDescription(this), it) }
+    }
+
     @Composable
-    private fun actions(): Actions {
+    private fun actions(browse: (Target) -> Unit): Actions {
         val prod = filePicker(model::importProd)
         val title = filePicker(model::importTitle)
-        val rom = filePicker(model::pickRom)
-        val update = filePicker(model::pickUpdate)
-        val dlcs = rememberLauncherForActivityResult(OpenMultipleDocuments()) { if (it.isNotEmpty()) model.pickDlcs(it) }
         val out = rememberLauncherForActivityResult(OpenDocumentTree()) { if (it != null) model.pickOut(it) }
-        // Without the permission there is no notification, but the extraction works the same.
-        val notifications = rememberLauncherForActivityResult(RequestPermission()) { model.extract() }
         return Actions(
             hasStorageAccess = Environment::isExternalStorageManager,
             openStorageSettings = ::openStorageSettings,
             pickProd = { prod.launch(ANY_FILE) },
             pickTitle = { title.launch(ANY_FILE) },
             removeTitle = model::removeTitle,
-            pickRom = { rom.launch(ANY_FILE) },
-            pickUpdate = { update.launch(ANY_FILE) },
+            pickRom = { browse(Target.ROM) },
+            pickUpdate = { browse(Target.UPDATE) },
             clearUpdate = model::clearUpdate,
-            pickDlcs = { dlcs.launch(ANY_FILE) },
+            pickDlcs = { browse(Target.DLCS) },
             clearDlcs = model::clearDlcs,
             pickOut = { out.launch(null) },
             setMergeDlc = model::setMergeDlc,
-            extract = {
-                if (Build.VERSION.SDK_INT >= 33) notifications.launch(Manifest.permission.POST_NOTIFICATIONS) else model.extract()
-            },
+            extract = model::extract,
             cancel = Extraction::cancel,
         )
     }

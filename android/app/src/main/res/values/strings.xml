@@ -36,8 +36,19 @@
     <string name="clear">Limpar</string>
     <string name="clear_item">Limpar %1$s</string>
 
+    <string name="volumes">Onde está o arquivo?</string>
+    <string name="up">Pasta acima</string>
+    <string name="folder">pasta</string>
+    <string name="empty_folder">pasta vazia</string>
+    <string name="unreadable_folder">o Android não deixa abrir esta pasta</string>
+    <plurals name="use_files">
+        <item quantity="one">Usar %1$d arquivo</item>
+        <item quantity="many">Usar %1$d arquivos</item>
+        <item quantity="other">Usar %1$d arquivos</item>
+    </plurals>
+
     <string name="access_title">Acesso a todos os arquivos</string>
-    <string name="access_text">O ERSA grava milhares de arquivos direto na pasta de saída, e para isso o Android exige esta permissão. Ative-a para o ERSA na próxima tela e volte.</string>
+    <string name="access_text">O ERSA lê os jogos e grava milhares de arquivos direto nas pastas do aparelho, e para isso o Android exige esta permissão. Ative-a para o ERSA na próxima tela e volte.</string>
     <string name="open_settings">Abrir configurações</string>
     <string name="not_now">Agora não</string>
 
