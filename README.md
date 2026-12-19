@@ -34,7 +34,7 @@ Enquanto extrai, tudo fica em `ersa-incompleto/`, e só vai para o lugar final q
 
 ## Compilar
 
-Ferramentas: Rust com os alvos `aarch64-linux-android` e `x86_64-linux-android`, `cargo-ndk`, Android SDK 37, NDK 30.0.16248370 e um JDK (o do Android Studio serve).
+Ferramentas: Rust com os alvos `aarch64-linux-android` e `x86_64-linux-android`, `cargo-ndk`, Android SDK 37, build-tools 36.0.0, NDK 30.0.16248370 e um JDK (o do Android Studio serve). As variáveis `JAVA_HOME` e `ANDROID_HOME` precisam apontar para o JDK e o SDK.
 
 ```
 cargo test
@@ -66,7 +66,7 @@ android\gradlew.bat -p android assembleRelease
 ```
 
 ```powershell
-& "$env:LOCALAPPDATA\Android\Sdk\build-tools\36.0.0\apksigner.bat" sign --ks "$HOME\ersa-release.jks" --out ersa-1.0.0.apk android\app\build\outputs\apk\release\app-release-unsigned.apk
+& "$env:ANDROID_HOME\build-tools\36.0.0\apksigner.bat" sign --ks "$HOME\ersa-release.jks" --out ersa-1.0.0.apk android\app\build\outputs\apk\release\app-release-unsigned.apk
 ```
 
 ## Licença

@@ -141,6 +141,8 @@ pub fn extract(job: &Job, keys: &mut Keys, progress: &mut dyn FnMut(u64, u64) ->
 }
 
 /// Bytes in all files, each one rounded up to `block`.
+// shortcut: when merging, files and folders shared by DLCs count more than once, so a nearly full
+// card may be refused; count unique paths if that happens to someone.
 fn size(game: &Game, dlcs: &[(u64, RomFs<Section>)], block: u64) -> u64 {
     let exefs = game.exefs.iter().flatten().fold(0, |sum, f| add_blocks(sum, f.data.len(), block));
     let game = [exefs, game.patched.as_ref().map_or(0, |r| r.size(block)), game.romfs.as_ref().map_or(0, |r| r.size(block))];

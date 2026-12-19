@@ -16,7 +16,7 @@
     <string name="not_on_device">%1$s: baixe o arquivo para o aparelho primeiro</string>
     <string name="missing_prod_keys">escolha prod.keys primeiro</string>
     <string name="timed_out">o Android interrompeu a extração por tempo; deixe o app aberto e tente de novo</string>
-    <string name="interrupted">A extração anterior foi interrompida antes do fim. Se sobrou algo, está em %1$s/ersa-incompleto; extrair de novo na mesma pasta apaga essa sobra.</string>
+    <string name="interrupted">A extração anterior foi interrompida antes do fim. Se sobrou algo, está em %1$s/ersa-incompleto; extrair de novo na mesma pasta apaga essa sobra. Se a pasta já tiver exefs, romfs ou dlc, escolha outra.</string>
     <string name="internal_error">erro interno</string>
 
     <string name="prod_keys">prod.keys</string>

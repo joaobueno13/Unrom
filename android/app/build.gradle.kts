@@ -40,6 +40,10 @@ abstract class BuildRust @Inject constructor(private val exec: ExecOperations) :
 
     @TaskAction
     fun build() {
+        // Panic messages hold source paths; keep the builder's user name out of the APK. Merged with
+        // .cargo/config.toml, which the RUSTFLAGS variable would replace, turning hardware AES off.
+        val home = System.getProperty("user.home")
+        val noHome = "target.aarch64-linux-android.rustflags=['--remap-path-prefix=$home=~']"
         val targets = abis.get().flatMap { listOf("-t", it) }
         try {
             exec.exec {
@@ -47,7 +51,7 @@ abstract class BuildRust @Inject constructor(private val exec: ExecOperations) :
                 environment("ANDROID_NDK_HOME", ndk.get().asFile.path)
                 commandLine(
                     listOf("cargo", "ndk", "-P", "30") + targets +
-                        listOf("-o", output.get().asFile.path, "build", "--release", "--locked", "-p", "ersa-jni"),
+                        listOf("-o", output.get().asFile.path, "build", "--release", "--locked", "-p", "ersa-jni", "--config", noHome),
                 )
             }
         } catch (e: Exception) {
