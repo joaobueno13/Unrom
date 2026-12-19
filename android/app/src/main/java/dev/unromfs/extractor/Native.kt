@@ -1,4 +1,4 @@
-package dev.ersa.extractor
+package dev.unromfs.extractor
 
 /** Built by jni/src/lib.rs; keep names and signatures in step with it. */
 class Summary(
@@ -12,7 +12,7 @@ class Summary(
 
 object Native {
     init {
-        System.loadLibrary("ersa")
+        System.loadLibrary("unromfs")
     }
 
     /** Throws [java.io.IOException] if the keys are malformed or cannot open any ROM. */

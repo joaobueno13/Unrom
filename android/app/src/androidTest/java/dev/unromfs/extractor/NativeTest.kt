@@ -1,4 +1,4 @@
-package dev.ersa.extractor
+package dev.unromfs.extractor
 
 import android.os.ParcelFileDescriptor
 import android.system.ErrnoException

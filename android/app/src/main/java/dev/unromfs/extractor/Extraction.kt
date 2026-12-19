@@ -1,4 +1,4 @@
-package dev.ersa.extractor
+package dev.unromfs.extractor
 
 import android.net.Uri
 import kotlinx.coroutines.flow.MutableStateFlow

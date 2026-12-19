@@ -1,10 +1,10 @@
-use ersa_core::{container, extract::{self, Input, Job}, io::Storage, io::SubFile, keys::Keys};
+use unromfs_core::{container, extract::{self, Input, Job}, io::Storage, io::SubFile, keys::Keys};
 use std::{path::{Path, PathBuf}, process::ExitCode, time::Instant};
 
 const USAGE: &str = "uso:
-  ersa-cli list <arquivo.nsp|xci>
-  ersa-cli keys <prod.keys> [title.keys]
-  ersa-cli extract <rom.nsp|xci> <saida> --keys <prod.keys> [--title-keys <title.keys>]
+  unromfs-cli list <arquivo.nsp|xci>
+  unromfs-cli keys <prod.keys> [title.keys]
+  unromfs-cli extract <rom.nsp|xci> <saida> --keys <prod.keys> [--title-keys <title.keys>]
            [--update <update.nsp>] [--dlc <dlc.nsp>]... [--merge-dlc]";
 
 fn main() -> ExitCode {
@@ -75,7 +75,7 @@ fn run_extract(a: ExtractArgs) -> std::io::Result<()> {
 fn keys(prod: &Path, title: Option<&Path>) -> std::io::Result<()> {
     let k = load_keys(prod, title)?;
     println!("header_key: {}", if k.header_key().is_some() { "ok" } else { "FALTANDO" });
-    let gens: Vec<String> = (0..ersa_core::keys::MAX_GEN)
+    let gens: Vec<String> = (0..unromfs_core::keys::MAX_GEN)
         .filter(|&g| k.key_area_key_app(g).is_some() && k.titlekek(g).is_some())
         .map(|g| format!("{g:02x}"))
         .collect();

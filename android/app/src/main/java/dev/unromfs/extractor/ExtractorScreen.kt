@@ -1,4 +1,4 @@
-package dev.ersa.extractor
+package dev.unromfs.extractor
 
 import android.text.format.Formatter
 import androidx.compose.foundation.layout.Arrangement

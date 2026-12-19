@@ -7,12 +7,12 @@ plugins {
 }
 
 android {
-    namespace = "dev.ersa.extractor"
+    namespace = "dev.unromfs.extractor"
     compileSdk = 37
     ndkVersion = "30.0.16248370"
 
     defaultConfig {
-        applicationId = "dev.ersa.extractor"
+        applicationId = "dev.unromfs.extractor"
         minSdk = 30
         targetSdk = 37
         versionCode = 1
@@ -51,7 +51,7 @@ abstract class BuildRust @Inject constructor(private val exec: ExecOperations) :
                 environment("ANDROID_NDK_HOME", ndk.get().asFile.path)
                 commandLine(
                     listOf("cargo", "ndk", "-P", "30") + targets +
-                        listOf("-o", output.get().asFile.path, "build", "--release", "--locked", "-p", "ersa-jni", "--config", noHome),
+                        listOf("-o", output.get().asFile.path, "build", "--release", "--locked", "-p", "unromfs-jni", "--config", noHome),
                 )
             }
         } catch (e: Exception) {

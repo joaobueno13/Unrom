@@ -1,8 +1,8 @@
 [package]
-name = "ersa-cli"
+name = "unromfs-cli"
 version = "1.0.0"
 license = "MIT"
 edition = "2024"
 
 [dependencies]
-ersa-core = { path = "../core" }
+unromfs-core = { path = "../core" }

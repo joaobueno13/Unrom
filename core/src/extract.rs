@@ -57,7 +57,7 @@ pub struct Space {
 }
 
 /// Everything is written here, inside `out`, and only moved to its final name when complete.
-pub const PARTIAL: &str = "ersa-incompleto";
+pub const PARTIAL: &str = "unromfs-incompleto";
 
 const OUTPUTS: [&str; 3] = ["exefs", "romfs", "dlc"];
 
@@ -102,7 +102,7 @@ pub fn extract(job: &Job, keys: &mut Keys, progress: &mut dyn FnMut(u64, u64) ->
     if let Ok(found) = fs::symlink_metadata(&partial) {
         if !found.is_dir() {
             // A link here leads to files that are not ours to delete.
-            return bad(format!("{partial_name} não é uma pasta criada pelo ERSA; mova ou renomeie"));
+            return bad(format!("{partial_name} não é uma pasta criada pelo UnromFS; mova ou renomeie"));
         }
         // Left by a run that was killed; also frees the space it was using. Deleting thousands of
         // files can take minutes on a phone, so it can be cancelled too.
@@ -487,7 +487,7 @@ mod tests {
 
     /// Fresh folder for one test; `nsp` writes inputs there and `job` outputs to `out`.
     fn dir(tag: &str) -> PathBuf {
-        let d = std::env::temp_dir().join(format!("ersa-extract-{}-{tag}", std::process::id()));
+        let d = std::env::temp_dir().join(format!("unromfs-extract-{}-{tag}", std::process::id()));
         let _ = fs::remove_dir_all(&d);
         fs::create_dir_all(&d).unwrap();
         d
@@ -914,7 +914,7 @@ mod tests {
         assert!(err.to_string().contains("header_key"));
     }
 
-    /// Synthetic inputs for the Android tests: `cargo test -p ersa-core fixtures -- --ignored`
+    /// Synthetic inputs for the Android tests: `cargo test -p unromfs-core fixtures -- --ignored`
     #[test]
     #[ignore = "writes into android/"]
     fn write_android_fixtures() {
@@ -926,15 +926,15 @@ mod tests {
         fs::write(assets.join("keys.txt"), prod_keys()).unwrap();
     }
 
-    /// Many small files plus big ones, for timing: set ERSA_BIG to the file to write and run
-    /// `cargo test --release -p ersa-core big_rom -- --ignored`
+    /// Many small files plus big ones, for timing: set UNROMFS_BIG to the file to write and run
+    /// `cargo test --release -p unromfs-core big_rom -- --ignored`
     #[test]
     #[ignore = "writes hundreds of MB"]
     fn write_big_rom() {
-        let path = PathBuf::from(std::env::var_os("ERSA_BIG").expect("ERSA_BIG"));
+        let path = PathBuf::from(std::env::var_os("UNROMFS_BIG").expect("UNROMFS_BIG"));
         let count = |name: &str, default: usize| std::env::var(name).map_or(default, |v| v.parse().expect(name));
-        let sizes: Vec<usize> = std::iter::repeat_n(5000, count("ERSA_BIG_SMALL", 40_000))
-            .chain(std::iter::repeat_n(250 << 20, count("ERSA_BIG_LARGE", 2)))
+        let sizes: Vec<usize> = std::iter::repeat_n(5000, count("UNROMFS_BIG_SMALL", 40_000))
+            .chain(std::iter::repeat_n(250 << 20, count("UNROMFS_BIG_LARGE", 2)))
             .collect();
         let nca = base_nca(&romfs::tests::build_flat(&sizes));
         fs::write(path, build_pfs(b"PFS0", 0x18, &[("0.nca", &nca)])).unwrap();

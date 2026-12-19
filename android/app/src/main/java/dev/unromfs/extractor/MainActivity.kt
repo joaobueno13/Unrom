@@ -1,4 +1,4 @@
-package dev.ersa.extractor
+package dev.unromfs.extractor
 
 import android.Manifest
 import android.content.ActivityNotFoundException

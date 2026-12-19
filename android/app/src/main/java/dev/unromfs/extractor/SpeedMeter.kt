@@ -1,4 +1,4 @@
-package dev.ersa.extractor
+package dev.unromfs.extractor
 
 /** Average bytes per second over the last [windowMillis]. */
 class SpeedMeter(private val windowMillis: Long = 5000) {

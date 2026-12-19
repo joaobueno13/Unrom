@@ -12,11 +12,11 @@
 
 ## Global Constraints
 
-- `minSdk` 30, `compileSdk`/`targetSdk` 37. `applicationId` e pacote `dev.ersa.extractor`.
+- `minSdk` 30, `compileSdk`/`targetSdk` 37. `applicationId` e pacote `dev.unromfs.extractor`.
 - ABIs: `arm64-v8a` no release; `arm64-v8a` e `x86_64` no debug.
 - Textos da interface em `strings.xml`, em português. Mensagens do core em português.
 - Keys nunca em log, mensagem, asset, backup ou git. Testes usam só keys sintéticas.
-- Nada que já estava na pasta de saída é apagado ou sobrescrito, exceto a sobra `ersa-incompleto/`.
+- Nada que já estava na pasta de saída é apagado ou sobrescrito, exceto a sobra `unromfs-incompleto/`.
 - Entrada malformada dá erro, nunca panic nem queda do app.
 - Se uma versão da Tech Stack não combinar com as outras, usar a estável mais próxima e registrar.
 - Commits terminam com `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>`.
@@ -54,7 +54,7 @@
 **Interfaces — Produces:**
 - `extract(job: &Job, keys: &mut Keys, progress: &mut dyn FnMut(u64, u64) -> bool) -> io::Result<Stats>`; argumentos `(gravado, total)`; devolver `false` cancela.
 - `is_cancelled(e: &io::Error) -> bool` (kind `Interrupted`, mensagem `cancelado`).
-- `Job.free_space: Option<u64>`; `pub const PARTIAL: &str = "ersa-incompleto"`.
+- `Job.free_space: Option<u64>`; `pub const PARTIAL: &str = "unromfs-incompleto"`.
 
 - [ ] **Step 1:** testes:
   - `progress_is_monotonic_and_reaches_total`: primeira chamada `(0, total)`, última `(total, total)`, `total == stats.bytes`.
@@ -71,7 +71,7 @@
 
 **Files:** Create: `jni/Cargo.toml`, `jni/src/lib.rs`, `.cargo/config.toml`. Modify: `Cargo.toml`, `core/src/keys.rs`.
 
-**Interfaces — Produces** (classe `dev.ersa.extractor.Native`):
+**Interfaces — Produces** (classe `dev.unromfs.extractor.Native`):
 - `checkKeys(prod: String, title: String?)` → `IOException`.
 - `extract(fds: IntArray, names: Array<String>, hasUpdate: Boolean, prod: String, title: String?, out: String, mergeDlc: Boolean, freeSpace: Long): Summary`; ordem de `fds`: ROM, update se houver, DLCs.
 - `progress(): LongArray` (`[gravado, total]`; total 0 enquanto verifica) e `cancel()`.
@@ -79,9 +79,9 @@
 - No core: `Keys::validate(&self) -> io::Result<()>`.
 
 - [ ] **Step 1:** teste no core `prod_without_header_key_is_error`: `Keys::parse` de um texto no formato de `title.keys` passa, `validate` dá erro citando `header_key`. Ver falhar, implementar, ver passar.
-- [ ] **Step 2:** crate `ersa-jni`, `cdylib` com nome `ersa`, conteúdo sob `#[cfg(unix)]`. Os fds viram `File` antes de qualquer passo que possa falhar. Estado em `static` atômicos; uma guarda impede duas extrações e se libera também em panic. `cancel` vale desde o início da chamada. `catch_unwind` em toda função; a mensagem de um panic é `erro interno` e nada mais. Tirar `panic = "abort"` do perfil release.
+- [ ] **Step 2:** crate `unromfs-jni`, `cdylib` com nome `unromfs`, conteúdo sob `#[cfg(unix)]`. Os fds viram `File` antes de qualquer passo que possa falhar. Estado em `static` atômicos; uma guarda impede duas extrações e se libera também em panic. `cancel` vale desde o início da chamada. `catch_unwind` em toda função; a mensagem de um panic é `erro interno` e nada mais. Tirar `panic = "abort"` do perfil release.
 - [ ] **Step 3:** `.cargo/config.toml`: `--cfg aes_armv8` para `aarch64-linux-android`.
-- [ ] **Step 4:** `cargo ndk -t arm64-v8a -t x86_64 build --release -p ersa-jni` → duas `libersa.so`. `llvm-objdump -d` na arm64 acha `aese`; `llvm-readelf -l` mostra `LOAD` alinhado em `0x4000`.
+- [ ] **Step 4:** `cargo ndk -t arm64-v8a -t x86_64 build --release -p unromfs-jni` → duas `libunromfs.so`. `llvm-objdump -d` na arm64 acha `aese`; `llvm-readelf -l` mostra `LOAD` alinhado em `0x4000`.
 - [ ] **Step 5:** `cargo test` e clippy, no host e com `--target x86_64-linux-android` via `cargo ndk` → limpos. Commit `Ponte JNI`.
 
 ### Task 4: Projeto Android e testes da ponte
@@ -92,7 +92,7 @@
 
 - [ ] **Step 1:** teste Rust `#[ignore] write_android_fixtures`: grava `base.bin`, `update.bin`, `dlc.bin` e `keys.txt` sintéticos nos assets de teste.
 - [ ] **Step 2:** projeto mínimo. `buildRust` chama `cargo ndk` com as ABIs da variante e falha com `instale Rust, cargo-ndk e o NDK 30.0.16248370` se algo faltar. Manifest com `allowBackup="false"` e `dataExtractionRules` excluindo tudo.
-- [ ] **Step 3:** instalar a imagem API 30 e criar o AVD `ersa_api30`.
+- [ ] **Step 3:** instalar a imagem API 30 e criar o AVD `unromfs_api30`.
 - [ ] **Step 4:** `NativeTest`, gravando em `filesDir`: `extractsModeA`, `extractsModeC` (mesmo conteúdo que os testes do core esperam), `cancelThrowsCancellation`, `corruptFileIsIOException`, `invalidKeysAreIOException`, `fdsAreClosedAfterFailure` (`/proc/self/fd` volta ao tamanho anterior).
 - [ ] **Step 5:** `gradlew connectedDebugAndroidTest` nos dois emuladores → PASS. Commit `Projeto Android com a ponte testada`.
 
@@ -124,5 +124,5 @@
 
 - [ ] **Step 1:** `gradlew assembleDebug assembleRelease` → APKs; o release só tem `arm64-v8a`.
 - [ ] **Step 2:** com `adb push` das entradas sintéticas, percorrer o fluxo nos dois emuladores: keys, escolhas, permissão, modos A e C. `adb pull` e comparar com a saída da CLI → iguais.
-- [ ] **Step 3:** com uma ROM sintética grande (≥ 2 GB, gerada fora do repositório): girar, sair e voltar, apagar a tela, cancelar pela notificação, e matar o processo, conferindo `ersa-incompleto/`.
+- [ ] **Step 3:** com uma ROM sintética grande (≥ 2 GB, gerada fora do repositório): girar, sair e voltar, apagar a tela, cancelar pela notificação, e matar o processo, conferindo `unromfs-incompleto/`.
 - [ ] **Step 4:** `adb logcat` sem conteúdo de keys. Corrigir o que aparecer, com teste antes. Commit `Ajustes da verificação no emulador`.

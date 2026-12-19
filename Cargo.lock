@@ -73,32 +73,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "ersa-cli"
-version = "1.0.0"
-dependencies = [
- "ersa-core",
-]
-
-[[package]]
-name = "ersa-core"
-version = "1.0.0"
-dependencies = [
- "aes",
- "ctr",
- "libc",
- "xts-mode",
-]
-
-[[package]]
-name = "ersa-jni"
-version = "1.0.0"
-dependencies = [
- "ersa-core",
- "jni",
- "libc",
-]
-
-[[package]]
 name = "generic-array"
 version = "0.14.7"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -278,6 +252,32 @@ name = "unicode-ident"
 version = "1.0.27"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "a2c754d6c33795a1c324727428e5a7dedb5b06195f9890bdbcba760d3e246563"
+
+[[package]]
+name = "unromfs-cli"
+version = "1.0.0"
+dependencies = [
+ "unromfs-core",
+]
+
+[[package]]
+name = "unromfs-core"
+version = "1.0.0"
+dependencies = [
+ "aes",
+ "ctr",
+ "libc",
+ "xts-mode",
+]
+
+[[package]]
+name = "unromfs-jni"
+version = "1.0.0"
+dependencies = [
+ "jni",
+ "libc",
+ "unromfs-core",
+]
 
 [[package]]
 name = "version_check"

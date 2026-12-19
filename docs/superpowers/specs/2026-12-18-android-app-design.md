@@ -22,7 +22,7 @@ NSZ/XCZ, romfs comprimido ou esparso, saída por SAF/nuvem, fila de jogos, hist�
 - Android 11 (API 30) ou mais novo; `targetSdk`/`compileSdk` 37, o SDK instalado. Antes do 11 a permissão é outra e não dá para gravar no cartão SD por caminho.
 - ABIs: `arm64-v8a` no release; `x86_64` só no debug, para o emulador.
 - Textos em português, em `strings.xml`.
-- Id do app **(nosso)**: `dev.ersa.extractor`. Não pode mudar depois do primeiro lançamento.
+- Id do app **(nosso)**: `dev.unromfs.extractor`. Não pode mudar depois do primeiro lançamento.
 - Versões de AGP, Kotlin, Compose e Gradle: estáveis mais novas que suportem o SDK 37, fixadas no plano.
 
 ## Abordagens
@@ -34,12 +34,12 @@ Arquitetura do app **(nosso)**: um módulo Gradle, sem as camadas domain/data ne
 
 ## Tela
 ```
-ERSA
+UnromFS
 Keys        prod.keys ok · title.keys ok   [Trocar]
 [ROM base ]   jogo.nsp
 [Update   ]   update.nsp                        x
 [DLCs     ]   dlc1.nsp, dlc2.nsp                x
-[Saída    ]   /storage/emulated/0/Download/ersa
+[Saída    ]   /storage/emulated/0/Download/unromfs
 [ ] Juntar DLCs no mesmo romfs
 [        EXTRAIR        ]
 ██████░░░░  58% · 3,1 de 5,4 GB · 92 MB/s  [Cancelar]
@@ -73,13 +73,13 @@ Log: avisos e erros
 - `Input { name, file: SubFile }` substitui os `PathBuf` de entrada do `Job`; `Input::open(path)` atende a CLI.
 - `extract` recebe um callback de progresso `(bytes gravados, total)` que pode mandar parar. É chamado pelo menos uma vez antes de gravar e a cada bloco de 4 MiB ou arquivo. Parar gera um erro distinguível, "cancelado".
 - `Job.free_space: Option<u64>`: se o total é maior, erro com os dois valores antes de gravar. A CLI passa `None`.
-- **Saída provisória:** tudo é gravado em `out/ersa-incompleto/` e só no fim `exefs`, `dlc` e `romfs` são movidos para `out`, depois de checar de novo que não existem lá. Falha ou cancelamento apaga só `ersa-incompleto`. Se o processo for morto, a pasta que sobra diz pelo nome que está incompleta, e a próxima extração na mesma saída a apaga antes de começar. Vale também para a CLI. Se a limpeza ou a mudança de nome falhar, o erro diz o que sobrou.
+- **Saída provisória:** tudo é gravado em `out/unromfs-incompleto/` e só no fim `exefs`, `dlc` e `romfs` são movidos para `out`, depois de checar de novo que não existem lá. Falha ou cancelamento apaga só `unromfs-incompleto`. Se o processo for morto, a pasta que sobra diz pelo nome que está incompleta, e a próxima extração na mesma saída a apaga antes de começar. Vale também para a CLI. Se a limpeza ou a mudança de nome falhar, o erro diz o que sobrou.
 - `Stats` ganha `bundled_update`: a ROM contém um update que não foi pedido. App e CLI avisam.
 - O aviso de arquivo repetido deixa de culpar uma DLC: "havia mais de um; ficou o último".
 - Mensagens de erro que ainda estão em inglês passam para o português.
 - `panic = "abort"` sai do perfil release, para a ponte poder capturar panics.
 
-## Ponte (`jni/`, crate `ersa-jni`, biblioteca `ersa`)
+## Ponte (`jni/`, crate `unromfs-jni`, biblioteca `unromfs`)
 - `checkKeys(prod, title)`: lança exceção se forem inválidas.
 - `extract(...)`: bloqueia; recebe fds, nomes, textos das keys, saída, modo e espaço livre. Devolve arquivos, bytes, repetidos e `bundled_update`. Falha vira `IOException` com a mensagem do core; cancelamento vira `CancellationException`.
 - `progress()`: bytes gravados e total, lidos de contadores atômicos. O app consulta algumas vezes por segundo, então o Rust nunca chama o Kotlin no meio da gravação.
@@ -93,7 +93,7 @@ Log: avisos e erros
 - O estado fica em um `StateFlow` do processo: parado, verificando, extraindo, concluído, cancelado ou erro. A tela só observa; pode fechar e reabrir sem perder a extração.
 - `POST_NOTIFICATIONS` (API 33+) é pedida no primeiro Extrair. Negar não impede a extração.
 - O limite de tempo do sistema (API 35+) cancela com mensagem própria.
-- Se o processo for morto, sobra só `ersa-incompleto/`, apagada na próxima extração na mesma saída.
+- Se o processo for morto, sobra só `unromfs-incompleto/`, apagada na próxima extração na mesma saída.
 
 ## Testes
 - Core com TDD: progresso monotônico até o total, cancelamento e erro no meio não deixam nada na saída, sobra de uma execução morta é apagada, `romfs` criado por outro durante a extração não é tocado, espaço insuficiente não grava nada, `bundled_update`.

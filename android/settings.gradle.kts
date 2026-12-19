@@ -10,5 +10,5 @@ dependencyResolutionManagement {
         mavenCentral()
     }
 }
-rootProject.name = "ERSA"
+rootProject.name = "UnromFS"
 include(":app")

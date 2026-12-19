@@ -1,9 +1,9 @@
-# ERSA
+# UnromFS
 
 App Android que extrai as pastas `romfs` e `exefs` de arquivos `.nsp` e `.xci` do Nintendo Switch, com update e DLCs. Funciona sem internet.
 
 > [!IMPORTANT]
-> **Traga as suas próprias ROMs e keys.** O ERSA não inclui, não baixa e não indica onde conseguir jogos ou keys. Ele é para dumps feitos por você, dos jogos que você comprou, com as keys do seu próprio console. Pedidos de jogos, keys ou links serão fechados.
+> **Traga as suas próprias ROMs e keys.** O UnromFS não inclui, não baixa e não indica onde conseguir jogos ou keys. Ele é para dumps feitos por você, dos jogos que você comprou, com as keys do seu próprio console. Pedidos de jogos, keys ou links serão fechados.
 
 ## Sobre o projeto
 
@@ -32,7 +32,7 @@ Precisa de Android 11 ou mais novo, em aparelho de 64 bits (`arm64-v8a`).
 | Desligada | `exefs/` e `romfs/` com o update aplicado, e `dlc/<id>/romfs/` para cada DLC |
 | Ligada | `exefs/` e um só `romfs/` com jogo, update e DLCs; em arquivo repetido, fica o último |
 
-Enquanto extrai, tudo fica em `ersa-incompleto/`, e só vai para o lugar final quando termina. O app não grava por cima de `romfs`, `exefs` ou `dlc` que já existam na saída.
+Enquanto extrai, tudo fica em `unromfs-incompleto/`, e só vai para o lugar final quando termina. O app não grava por cima de `romfs`, `exefs` ou `dlc` que já existam na saída.
 
 ## Limites
 
@@ -63,7 +63,7 @@ cd android
 | Pasta | O que é |
 |---|---|
 | `core/` | leitura dos formatos, criptografia e extração, em Rust |
-| `cli/` | o mesmo extrator para o PC: `cargo run --release -p ersa-cli` |
+| `cli/` | o mesmo extrator para o PC: `cargo run --release -p unromfs-cli` |
 | `jni/` | ponte entre o core e o app |
 | `android/` | o app, em Kotlin e Compose |
 
@@ -74,7 +74,7 @@ O projeto não guarda chave nem senha. Os comandos são para o PowerShell, na ra
 Criar a chave, uma única vez. Guarde cópias dela e da senha: sem as duas, não dá para atualizar o app de quem já instalou.
 
 ```powershell
-& "$env:JAVA_HOME\bin\keytool.exe" -genkeypair -keystore "$HOME\ersa-release.jks" -alias ersa -keyalg RSA -keysize 4096 -validity 10000 -dname "CN=ERSA"
+& "$env:JAVA_HOME\bin\keytool.exe" -genkeypair -keystore "$HOME\unromfs-release.jks" -alias unromfs -keyalg RSA -keysize 4096 -validity 10000 -dname "CN=UnromFS"
 ```
 
 Gerar e assinar; a senha é pedida no terminal:
@@ -84,7 +84,7 @@ android\gradlew.bat -p android assembleRelease
 ```
 
 ```powershell
-& "$env:ANDROID_HOME\build-tools\36.0.0\apksigner.bat" sign --ks "$HOME\ersa-release.jks" --out ersa-1.0.0.apk android\app\build\outputs\apk\release\app-release-unsigned.apk
+& "$env:ANDROID_HOME\build-tools\36.0.0\apksigner.bat" sign --ks "$HOME\unromfs-release.jks" --out unromfs-1.0.0.apk android\app\build\outputs\apk\release\app-release-unsigned.apk
 ```
 
 ## Aviso legal

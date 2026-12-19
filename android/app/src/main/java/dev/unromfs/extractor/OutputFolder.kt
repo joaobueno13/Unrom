@@ -1,4 +1,4 @@
-package dev.ersa.extractor
+package dev.unromfs.extractor
 
 private val VOLUME = Regex("[0-9A-F]{4}-[0-9A-F]{4}")
 

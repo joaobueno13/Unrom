@@ -13,7 +13,7 @@
 /out/
 romfs/
 exefs/
-ersa-incompleto/
+unromfs-incompleto/
 
 # Assinatura do app e senhas
 *.jks

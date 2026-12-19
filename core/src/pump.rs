@@ -34,7 +34,7 @@ pub(crate) fn pump<S: Storage, W: Write + Send>(
     let _ = free_tx.send(second.as_mut_slice());
     thread::scope(|scope| {
         // `Builder` reports a thread the system refuses to start; `Scope::spawn` would panic.
-        let writer = thread::Builder::new().name("ersa-escrita".into()).spawn_scoped(scope, move || {
+        let writer = thread::Builder::new().name("unromfs-escrita".into()).spawn_scoped(scope, move || {
             for (buf, n) in full_rx {
                 out.write_all(&buf[..n])?;
                 if free_tx.send(buf).is_err() {

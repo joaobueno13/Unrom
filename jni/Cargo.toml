@@ -1,14 +1,14 @@
 [package]
-name = "ersa-jni"
+name = "unromfs-jni"
 version = "1.0.0"
 license = "MIT"
 edition = "2024"
 
 [lib]
-name = "ersa"
+name = "unromfs"
 crate-type = ["cdylib"]
 
 [target.'cfg(unix)'.dependencies]
-ersa-core = { path = "../core" }
+unromfs-core = { path = "../core" }
 jni = "0.22"
 libc = "0.2"

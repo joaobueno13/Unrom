@@ -1,4 +1,4 @@
-package dev.ersa.extractor
+package dev.unromfs.extractor
 
 import android.net.Uri
 import androidx.compose.ui.test.assertIsDisplayed
@@ -26,7 +26,7 @@ class ExtractorScreenTest {
 
     private fun picked(name: String) = Picked(Uri.parse("content://x/$name"), name)
 
-    private val ready = Selection(rom = picked("jogo.nsp"), out = "/storage/emulated/0/Download/ersa")
+    private val ready = Selection(rom = picked("jogo.nsp"), out = "/storage/emulated/0/Download/unromfs")
     private var extracted = 0
 
     private fun show(selection: Selection = ready, state: State = State.Idle, hasAccess: Boolean = true) {

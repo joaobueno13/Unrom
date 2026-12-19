@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">ERSA</string>
+    <string name="app_name">UnromFS</string>
 
     <string name="channel_name">Extração</string>
     <string name="checking">Verificando arquivos…</string>
@@ -16,7 +16,7 @@
     <string name="not_on_device">%1$s: baixe o arquivo para o aparelho primeiro</string>
     <string name="missing_prod_keys">escolha prod.keys primeiro</string>
     <string name="timed_out">o Android interrompeu a extração por tempo; deixe o app aberto e tente de novo</string>
-    <string name="interrupted">A extração anterior foi interrompida antes do fim. Se sobrou algo, está em %1$s/ersa-incompleto; extrair de novo na mesma pasta apaga essa sobra. Se a pasta já tiver exefs, romfs ou dlc, escolha outra.</string>
+    <string name="interrupted">A extração anterior foi interrompida antes do fim. Se sobrou algo, está em %1$s/unromfs-incompleto; extrair de novo na mesma pasta apaga essa sobra. Se a pasta já tiver exefs, romfs ou dlc, escolha outra.</string>
     <string name="internal_error">erro interno</string>
 
     <string name="prod_keys">prod.keys</string>
@@ -48,7 +48,7 @@
     </plurals>
 
     <string name="access_title">Acesso a todos os arquivos</string>
-    <string name="access_text">O ERSA lê os jogos e grava milhares de arquivos direto nas pastas do aparelho, e para isso o Android exige esta permissão. Ative-a para o ERSA na próxima tela e volte.</string>
+    <string name="access_text">O UnromFS lê os jogos e grava milhares de arquivos direto nas pastas do aparelho, e para isso o Android exige esta permissão. Ative-a para o UnromFS na próxima tela e volte.</string>
     <string name="open_settings">Abrir configurações</string>
     <string name="not_now">Agora não</string>
 

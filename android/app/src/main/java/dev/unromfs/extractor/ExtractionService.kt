@@ -1,4 +1,4 @@
-package dev.ersa.extractor
+package dev.unromfs.extractor
 
 import android.app.Notification
 import android.app.NotificationChannel
@@ -66,7 +66,7 @@ class ExtractionService : Service() {
 
     private suspend fun run(request: Request) {
         val lock = getSystemService(PowerManager::class.java)
-            .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "ersa:extraction")
+            .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "unromfs:extraction")
         @Suppress("WakelockTimeout") // released below; a large game has no fixed time limit
         lock.acquire()
         val marker = RunMarker(filesDir)

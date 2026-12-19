@@ -1,4 +1,4 @@
-package dev.ersa.extractor
+package dev.unromfs.extractor
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull

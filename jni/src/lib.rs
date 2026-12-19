@@ -1,7 +1,7 @@
-//! JNI bridge for `dev.ersa.extractor.Native`.
+//! JNI bridge for `dev.unromfs.extractor.Native`.
 #![cfg(unix)]
-use ersa_core::extract::{self, Input, Job, Space};
-use ersa_core::{io::SubFile, keys::Keys};
+use unromfs_core::extract::{self, Input, Job, Space};
+use unromfs_core::{io::SubFile, keys::Keys};
 use jni::errors::ErrorPolicy;
 use jni::objects::{JClass, JIntArray, JLongArray, JObject, JObjectArray, JString, JValue};
 use jni::strings::JNIString;
@@ -82,7 +82,7 @@ fn load_keys(env: &Env, prod: &JString, title: &JString) -> Result<Keys, Error> 
 }
 
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_dev_ersa_extractor_Native_checkKeys<'l>(
+pub extern "system" fn Java_dev_unromfs_extractor_Native_checkKeys<'l>(
     mut env: EnvUnowned<'l>,
     _class: JClass<'l>,
     prod: JString<'l>,
@@ -93,7 +93,7 @@ pub extern "system" fn Java_dev_ersa_extractor_Native_checkKeys<'l>(
 
 #[unsafe(no_mangle)]
 #[allow(clippy::too_many_arguments)] // mirrors the Kotlin signature
-pub extern "system" fn Java_dev_ersa_extractor_Native_extract<'l>(
+pub extern "system" fn Java_dev_unromfs_extractor_Native_extract<'l>(
     mut env: EnvUnowned<'l>,
     _class: JClass<'l>,
     fds: JIntArray<'l>,
@@ -140,7 +140,7 @@ pub extern "system" fn Java_dev_ersa_extractor_Native_extract<'l>(
             env.delete_local_ref(path); // the local reference table is small
         }
         Ok(env.new_object(
-            jni_str!("dev/ersa/extractor/Summary"),
+            jni_str!("dev/unromfs/extractor/Summary"),
             jni_sig!("(JJZ[Ljava/lang/String;)V"),
             &[
                 JValue::Long(stats.files as jlong),
@@ -155,7 +155,7 @@ pub extern "system" fn Java_dev_ersa_extractor_Native_extract<'l>(
 
 /// `[written, total]`; the total is 0 until the inputs have been checked.
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_dev_ersa_extractor_Native_progress<'l>(
+pub extern "system" fn Java_dev_unromfs_extractor_Native_progress<'l>(
     mut env: EnvUnowned<'l>,
     _class: JClass<'l>,
 ) -> JLongArray<'l> {
@@ -168,7 +168,7 @@ pub extern "system" fn Java_dev_ersa_extractor_Native_progress<'l>(
 }
 
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_dev_ersa_extractor_Native_cancel<'l>(_env: EnvUnowned<'l>, _class: JClass<'l>) {
+pub extern "system" fn Java_dev_unromfs_extractor_Native_cancel<'l>(_env: EnvUnowned<'l>, _class: JClass<'l>) {
     CANCEL.store(true, Relaxed);
 }
 

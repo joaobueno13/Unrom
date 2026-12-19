@@ -1,4 +1,4 @@
-package dev.ersa.extractor
+package dev.unromfs.extractor
 
 import androidx.test.platform.app.InstrumentationRegistry
 import java.io.File

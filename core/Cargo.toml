@@ -1,5 +1,5 @@
 [package]
-name = "ersa-core"
+name = "unromfs-core"
 version = "1.0.0"
 license = "MIT"
 edition = "2024"
