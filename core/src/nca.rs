@@ -151,6 +151,11 @@ pub struct Section {
 }
 
 impl Section {
+    /// The same window, read without decryption.
+    pub(crate) fn plain(&self) -> Self {
+        Self { key: None, ..self.clone() }
+    }
+
     /// Same window with another low counter half (update subsections each have their own).
     pub(crate) fn with_ctr_low(&self, low: u32) -> Self {
         Self { ctr_upper: self.ctr_upper >> 32 << 32 | low as u64, ..self.clone() }

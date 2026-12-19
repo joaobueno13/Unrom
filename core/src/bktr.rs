@@ -16,10 +16,11 @@ struct Reloc {
     from_patch: bool,
 }
 
-/// From `offset` on, the update section is encrypted with this counter value.
+/// From `offset` on, the update section is encrypted with this counter value, or stored plain.
 struct Subsection {
     offset: u64,
     ctr: u32,
+    encrypted: bool,
 }
 
 /// Base + update RomFS section, resolved on each read. Offsets are virtual.
@@ -30,7 +31,8 @@ pub struct Patched {
     relocs: Arc<[Reloc]>,
     relocs_end: u64,
     subs: Arc<[Subsection]>,
-    subs_end: u64,
+    /// Update data ends where the indirect table begins.
+    data_end: u64,
     start: u64,
     len: u64,
 }
@@ -44,31 +46,33 @@ impl Patched {
             .iter()
             .map(|e| Reloc { virt: u64le(e, 0), phys: u64le(e, 8), from_patch: u32le(e, 0x10) != 0 })
             .collect();
-        check_order(relocs.iter().map(|r| r.virt), total)?;
+        check_order("relocação", relocs.iter().map(|r| r.virt), total)?;
 
-        let (entries, subs_end) = read_table(&patch, &info[0x20..], 0x10)?;
+        let (entries, tree_end) = read_table(&patch, &info[0x20..], 0x10)?;
         let subs: Arc<[Subsection]> = entries
             .as_chunks::<0x10>().0
             .iter()
-            .map(|e| Subsection { offset: u64le(e, 0), ctr: u32le(e, 0xC) })
+            // Byte 8 is 0 for encrypted; the console decrypts only then, whatever other value it holds.
+            .map(|e| Subsection { offset: u64le(e, 0), ctr: u32le(e, 0xC), encrypted: e[8] == 0 })
             .collect();
-        // They cover everything before their own table, so the indirect table may be included.
-        if subs_end != u64le(info, 0x20) {
-            return bad("BKTR: tabela de criptografia não cobre a seção");
-        }
-        check_order(subs.iter().map(|s| s.offset), subs_end)?;
+        // The tree's end is only a limit for its entries. Real updates do not make it equal to the
+        // table offset (hactool asks for that, Atmosphere does not), so it must not be required.
+        check_order("criptografia", subs.iter().map(|s| s.offset), tree_end.max(u64le(info, 0x20)))?;
 
-        Ok(Self { patch, base, relocs, relocs_end: total, subs, subs_end, start: 0, len: total })
+        let data_end = u64le(info, 0);
+        Ok(Self { patch, base, relocs, relocs_end: total, subs, data_end, start: 0, len: total })
     }
 
     fn read_patch(&self, mut pos: u64, mut buf: &mut [u8]) -> io::Result<()> {
-        check_window(pos, buf.len() as u64, self.subs_end)?;
+        check_window(pos, buf.len() as u64, self.data_end)?;
         while !buf.is_empty() {
             let i = self.subs.partition_point(|s| s.offset <= pos);
-            let end = self.subs.get(i).map_or(self.subs_end, |s| s.offset);
+            let end = self.subs.get(i).map_or(self.data_end, |s| s.offset.min(self.data_end));
             let n = (end - pos).min(buf.len() as u64) as usize;
             let (part, rest) = buf.split_at_mut(n);
-            self.patch.with_ctr_low(self.subs[i - 1].ctr).read_at(pos, part)?;
+            let sub = &self.subs[i - 1];
+            let section = if sub.encrypted { self.patch.with_ctr_low(sub.ctr) } else { self.patch.plain() };
+            section.read_at(pos, part)?;
             pos += n as u64;
             buf = rest;
         }
@@ -135,12 +139,16 @@ fn read_table(sec: &Section, info: &[u8], entry_size: usize) -> io::Result<(Vec<
 }
 
 /// Offsets must start at 0, strictly grow and stay below `end`, or lookups would misbehave.
-fn check_order(offsets: impl Iterator<Item = u64> + Clone, end: u64) -> io::Result<()> {
-    let nexts = offsets.clone().skip(1).chain([end]);
-    if offsets.clone().next() != Some(0) || offsets.zip(nexts).any(|(a, b)| a >= b) {
-        return bad("BKTR: tabela fora de ordem");
+fn check_order(what: &str, offsets: impl Iterator<Item = u64> + Clone, end: u64) -> io::Result<()> {
+    let first = offsets.clone().next();
+    if first != Some(0) {
+        return bad(format!("BKTR: tabela de {what}: a primeira entrada começa em {first:#x?}, não em 0"));
     }
-    Ok(())
+    let nexts = offsets.clone().skip(1).chain([end]);
+    match offsets.zip(nexts).enumerate().find(|(_, (a, b))| a >= b) {
+        Some((i, (a, b))) => bad(format!("BKTR: tabela de {what}: entrada {i} em {a:#x} não vem antes de {b:#x}")),
+        None => Ok(()),
+    }
 }
 
 #[cfg(test)]
@@ -212,9 +220,14 @@ pub(crate) mod tests {
     }
 
     fn patch_section(img: &Image) -> Section {
+        patch_section_plain(img, &[])
+    }
+
+    /// Like `patch_section`, but the runs listed in `plain` are left unencrypted.
+    fn patch_section_plain(img: &Image, plain: &[usize]) -> Section {
         let mut file = vec![0; AT];
         file.extend(&img.body);
-        for (n, &(from, ctr)) in img.ctrs.iter().enumerate() {
+        for (n, &(from, ctr)) in img.ctrs.iter().enumerate().filter(|(n, _)| !plain.contains(n)) {
             let to = img.ctrs.get(n + 1).map_or(img.body.len(), |c| c.0);
             ctr_apply(&KEY, ctr, (AT + from) as u64, &mut file[AT + from..AT + to]);
         }
@@ -276,7 +289,7 @@ pub(crate) mod tests {
     fn malformed_tables_are_errors() {
         let (rt, st) = (0x80, 0x80 + 0x4000 * 3);
         let max = u32::MAX.to_le_bytes();
-        let cases: [(&str, usize, &[u8]); 12] = [
+        let cases: [(&str, usize, &[u8]); 11] = [
             ("reloc: no buckets", rt + 4, &[0; 4]),
             ("reloc: too many buckets", rt + 4, &max),
             ("reloc: empty bucket", rt + 0x4004, &[0; 4]),
@@ -288,7 +301,6 @@ pub(crate) mod tests {
             ("sub: too many entries", st + 0x4004, &max),
             ("sub: out of order", st + 0x4010 + 0x10, &[0x50]),
             ("sub: entry past end", st + 0x8010 + 0x10, &[0x90, 0xC0]),
-            ("sub: end is not the table", st + 8, &[0x81]),
         ];
         for (what, at, bytes) in cases {
             let mut img = sample();
@@ -310,6 +322,42 @@ pub(crate) mod tests {
 
         let unchanged = image(&[], &[&[(0, 0x20, 0)]], &[&[(0, 7)]], 0x40);
         assert_eq!(open(&unchanged).unwrap().read_vec(0, 0x40).unwrap(), base_bytes()[0x20..0x60]);
+    }
+
+    #[test]
+    fn subsection_end_is_only_a_limit_not_the_table_offset() {
+        // Real updates do not make it equal to where the table starts; Atmosphere does not ask for it.
+        let st = 0x80 + 0x4000 * 3;
+        for end in [0x70u64, 0x80, st as u64 + 8, st as u64 + 0x4000] {
+            let mut img = sample();
+            img.body[st + 8..st + 16].copy_from_slice(&end.to_le_bytes());
+            assert_eq!(open(&img).unwrap().read_vec(0, 0xC0).unwrap(), expected(), "end {end:#x}");
+        }
+    }
+
+    #[test]
+    fn subsections_marked_plain_are_not_decrypted() {
+        let mut img = sample();
+        img.body[0x80 + 0x4000 * 3 + 0x4000 + 0x10 + 0x10 + 8] = 1; // entry 1 of the first bucket
+        let p = Patched::new(patch_section_plain(&img, &[1]), Some(base_section(&base_bytes())), &img.info).unwrap();
+        assert_eq!(p.read_vec(0, 0xC0).unwrap(), expected());
+    }
+
+    #[test]
+    fn patch_reads_stop_where_the_indirect_table_starts() {
+        let img = image(&patch_bytes(), &[&[(0, 0x78, 1)]], &[&[(0, 7)]], 0x10);
+        let p = open(&img).unwrap();
+        assert_eq!(p.read_vec(0, 8).unwrap(), patch_bytes()[0x78..]);
+        assert!(p.read_vec(0, 9).is_err());
+    }
+
+    #[test]
+    fn order_errors_name_the_table_and_the_entry() {
+        let mut img = sample();
+        let at = 0x80 + 0x4010 + 0x14; // second entry of the first relocation bucket
+        img.body[at] = 0x60;
+        let e = open(&img).err().expect("accepted").to_string();
+        assert!(e.contains("relocação") && e.contains("entrada 1") && e.contains("0x60"), "{e}");
     }
 
     #[test]
