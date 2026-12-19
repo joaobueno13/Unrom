@@ -44,11 +44,17 @@ fun sortDlcs(dlcs: List<Picked>): List<Picked> = dlcs.sortedWith(compareBy(Strin
 class ExtractorViewModel(private val app: Application) : AndroidViewModel(app) {
     private val keys = KeyStore(app.filesDir)
     private val local = MutableStateFlow(
-        Ui(keys.prod != null, keys.title != null, Selection(), Extraction.state.value, null),
+        Ui(keys.prod != null, keys.title != null, Selection(), Extraction.state.value, interruption()),
     )
 
     val ui: StateFlow<Ui> = combine(local, Extraction.state) { ui, state -> ui.copy(state = state) }
         .stateIn(viewModelScope, SharingStarted.Eagerly, local.value)
+
+    /** Tells about a run that died with the process. While one is going, the marker is its own. */
+    private fun interruption(): String? {
+        if (Extraction.state.value.active) return null
+        return RunMarker(app.filesDir).take()?.let { app.getString(R.string.interrupted, it) }
+    }
 
     fun importProd(uri: Uri) = importKeys(uri, keys::importProd)
 

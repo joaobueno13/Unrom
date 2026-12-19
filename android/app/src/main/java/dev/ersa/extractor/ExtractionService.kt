@@ -69,6 +69,8 @@ class ExtractionService : Service() {
             .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "ersa:extraction")
         @Suppress("WakelockTimeout") // released below; a large game has no fixed time limit
         lock.acquire()
+        val marker = RunMarker(filesDir)
+        marker.set(request.out)
         var poll: Job? = null
         val end = try {
             // Polled only from the native call on: before it, the counters are the previous run's.
@@ -79,6 +81,7 @@ class ExtractionService : Service() {
             State.Failed(e.message ?: getString(R.string.internal_error))
         } finally {
             poll?.cancelAndJoin() // or a late update could replace the final notification
+            marker.clear()
             lock.release()
         }
         if (!timedOut) {

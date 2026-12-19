@@ -45,8 +45,14 @@ pub struct Job {
     pub out: PathBuf,
     /// Put every DLC in `out/romfs` instead of `out/dlc/<title id>/romfs`.
     pub merge_dlc: bool,
-    /// Free bytes at a path; `None` skips the check.
-    pub free_space: Option<fn(&Path) -> io::Result<u64>>,
+    /// Space at a path; `None` skips the check.
+    pub free_space: Option<fn(&Path) -> io::Result<Space>>,
+}
+
+pub struct Space {
+    pub free: u64,
+    /// Smallest amount a file can take; 128 KiB or more on large SD cards.
+    pub block: u64,
 }
 
 /// Everything is written here, inside `out`, and only moved to its final name when complete.
@@ -88,14 +94,7 @@ pub fn extract(job: &Job, keys: &mut Keys, progress: &mut dyn FnMut(u64, u64) ->
         dlcs.extend(in_file(&p.name, open_dlcs(open_ncas(p, keys)?, base.program_id))?);
     }
 
-    let total = [
-        game.exefs.iter().flatten().fold(0u64, |sum, f| sum.saturating_add(f.data.len())),
-        game.patched.as_ref().map_or(0, RomFs::size),
-        game.romfs.as_ref().map_or(0, RomFs::size),
-    ]
-    .into_iter()
-    .chain(dlcs.iter().map(|d| d.1.size()))
-    .fold(0, u64::saturating_add);
+    let total = size(&game, &dlcs, 1);
 
     let partial = job.out.join(PARTIAL);
     let partial_name = partial.display().to_string();
@@ -118,9 +117,11 @@ pub fn extract(job: &Job, keys: &mut Keys, progress: &mut dyn FnMut(u64, u64) ->
     let out_name = job.out.display().to_string();
     in_file(&out_name, fs::create_dir_all(&job.out))?;
     if let Some(free_space) = job.free_space {
-        let free = in_file(&out_name, free_space(&job.out))?;
-        if free < total {
-            return bad(format!("sem espaço: precisa de {total} bytes, há {free} livres"));
+        let Space { free, block } = in_file(&out_name, free_space(&job.out))?;
+        let block = block.max(1);
+        let needed = size(&game, &dlcs, block).saturating_add(dirs(&game, &dlcs).saturating_mul(block));
+        if free < needed {
+            return bad(format!("sem espaço: precisa de {needed} bytes, há {free} livres"));
         }
     }
 
@@ -137,6 +138,24 @@ pub fn extract(job: &Job, keys: &mut Keys, progress: &mut dyn FnMut(u64, u64) ->
         });
     }
     Ok(w.stats)
+}
+
+/// Bytes in all files, each one rounded up to `block`.
+fn size(game: &Game, dlcs: &[(u64, RomFs<Section>)], block: u64) -> u64 {
+    let exefs = game.exefs.iter().flatten().fold(0, |sum, f| add_blocks(sum, f.data.len(), block));
+    let game = [exefs, game.patched.as_ref().map_or(0, |r| r.size(block)), game.romfs.as_ref().map_or(0, |r| r.size(block))];
+    game.into_iter().chain(dlcs.iter().map(|d| d.1.size(block))).fold(0, u64::saturating_add)
+}
+
+pub(crate) fn add_blocks(sum: u64, len: u64, block: u64) -> u64 {
+    sum.saturating_add(len.div_ceil(block).saturating_mul(block))
+}
+
+fn dirs(game: &Game, dlcs: &[(u64, RomFs<Section>)]) -> u64 {
+    game.exefs.is_some() as u64
+        + game.patched.as_ref().map_or(0, RomFs::dirs)
+        + game.romfs.as_ref().map_or(0, RomFs::dirs)
+        + dlcs.iter().map(|d| d.1.dirs()).sum::<u64>()
 }
 
 fn write_all(w: &mut Writer, game: &Game, dlcs: &[(u64, RomFs<Section>)], merge_dlc: bool) -> io::Result<()> {
@@ -734,11 +753,21 @@ mod tests {
     #[test]
     fn not_enough_space_writes_nothing() {
         let d = dir("space");
-        let e = error(&Job { free_space: Some(|_| Ok(26)), ..job_with_mine(&d, &base_romfs()) });
-        assert!(e.contains("27") && e.contains("26"), "{e}");
+        let with = |free_space| Job { free_space: Some(free_space), ..job_with_mine(&d, &base_romfs()) };
+        // 27 bytes in 4 files, plus 3 folders.
+        let e = error(&with(|_| Ok(Space { free: 29, block: 1 })));
+        assert!(e.contains("30") && e.contains("29"), "{e}");
         assert_eq!(names_in_out(&d), ["mine.txt"]);
-        let job = Job { free_space: Some(|_| Ok(27)), ..job_with_mine(&d, &base_romfs()) };
-        assert!(extract(&job, &mut keys(), &mut |_, _| true).is_ok());
+        assert!(extract(&with(|_| Ok(Space { free: 30, block: 0 })), &mut keys(), &mut |_, _| true).is_ok());
+    }
+
+    #[test]
+    fn small_files_count_whole_blocks() {
+        let d = dir("blocks");
+        let with = |free_space| Job { free_space: Some(free_space), ..job_with_mine(&d, &base_romfs()) };
+        assert!(error(&with(|_| Ok(Space { free: 111, block: 16 }))).contains("112"));
+        assert!(error(&with(|_| Ok(Space { free: u64::MAX - 1, block: u64::MAX / 2 }))).contains("sem espaço"));
+        assert!(extract(&with(|_| Ok(Space { free: 112, block: 16 })), &mut keys(), &mut |_, _| true).is_ok());
     }
 
     #[test]

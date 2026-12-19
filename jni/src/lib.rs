@@ -1,6 +1,6 @@
 //! JNI bridge for `dev.ersa.extractor.Native`.
 #![cfg(unix)]
-use ersa_core::extract::{self, Input, Job};
+use ersa_core::extract::{self, Input, Job, Space};
 use ersa_core::{io::SubFile, keys::Keys};
 use jni::errors::ErrorPolicy;
 use jni::objects::{JClass, JIntArray, JLongArray, JObject, JObjectArray, JString, JValue};
@@ -200,7 +200,7 @@ impl Drop for Running {
     }
 }
 
-fn free_space(path: &Path) -> io::Result<u64> {
+fn free_space(path: &Path) -> io::Result<Space> {
     let path = CString::new(path.as_os_str().as_bytes())?;
     let mut st = MaybeUninit::<libc::statvfs>::uninit();
     // SAFETY: `path` is NUL-terminated and `st` is only read after statvfs filled it.
@@ -209,6 +209,6 @@ fn free_space(path: &Path) -> io::Result<u64> {
             return Err(io::Error::last_os_error());
         }
         let st = st.assume_init();
-        Ok(st.f_bavail * st.f_frsize) // both u64: only 64-bit ABIs are built
+        Ok(Space { free: st.f_bavail * st.f_frsize, block: st.f_frsize }) // both u64: only 64-bit ABIs are built
     }
 }

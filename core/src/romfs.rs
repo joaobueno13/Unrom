@@ -1,5 +1,5 @@
 //! RomFS: walks the directory/file metadata tables and streams each file to disk.
-use crate::extract::Writer;
+use crate::extract::{Writer, add_blocks};
 use crate::io::{Storage, bad, check_window, safe_name, u32le, u64le};
 use std::{
     io,
@@ -73,8 +73,13 @@ impl<S: Storage> RomFs<S> {
         Ok(Self { data: r, dirs, files })
     }
 
-    pub fn size(&self) -> u64 {
-        self.files.iter().fold(0, |sum, f| sum.saturating_add(f.2))
+    /// Bytes in all files, each one rounded up to `block`.
+    pub fn size(&self, block: u64) -> u64 {
+        self.files.iter().fold(0, |sum, f| add_blocks(sum, f.2, block))
+    }
+
+    pub fn dirs(&self) -> u64 {
+        self.dirs.len() as u64
     }
 
     /// Writes the tree under `dir`, relative to the writer's root.
