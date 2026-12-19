@@ -4,7 +4,6 @@ import android.os.ParcelFileDescriptor
 import android.system.ErrnoException
 import android.system.Os
 import androidx.test.ext.junit.runners.AndroidJUnit4
-import androidx.test.platform.app.InstrumentationRegistry
 import java.io.File
 import java.io.IOException
 import java.util.concurrent.CancellationException
@@ -16,18 +15,14 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
-import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
 
 @RunWith(AndroidJUnit4::class)
 class NativeTest {
-    private val dir = File(InstrumentationRegistry.getInstrumentation().targetContext.filesDir, "native-test")
+    private val dir = freshDir("native-test")
     private val out = File(dir, "out")
     private val keys = String(asset("keys.txt"))
-
-    private fun asset(name: String) =
-        InstrumentationRegistry.getInstrumentation().context.assets.open(name).use { it.readBytes() }
 
     private fun input(name: String, bytes: ByteArray = asset(name)) =
         File(dir, name).apply { writeBytes(bytes) }
@@ -41,12 +36,6 @@ class NativeTest {
         )
 
     private fun text(path: String) = File(out, path).readText()
-
-    @Before
-    fun clean() {
-        dir.deleteRecursively()
-        dir.mkdirs()
-    }
 
     @Test
     fun extractsModeA() {

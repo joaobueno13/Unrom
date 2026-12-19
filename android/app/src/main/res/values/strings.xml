@@ -1,4 +1,19 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">ERSA</string>
+
+    <string name="channel_name">Extração</string>
+    <string name="checking">Verificando arquivos…</string>
+    <string name="extracting">Extraindo</string>
+    <string name="done">Extração concluída</string>
+    <string name="cancelled">Extração cancelada</string>
+    <string name="failed">A extração falhou</string>
+    <string name="cancel">Cancelar</string>
+    <string name="progress">%1$d%% · %2$s de %3$s · %4$s/s</string>
+
+    <string name="cannot_open">%1$s: não foi possível abrir; escolha o arquivo de novo</string>
+    <string name="not_on_device">%1$s: baixe o arquivo para o aparelho primeiro</string>
+    <string name="missing_prod_keys">escolha prod.keys primeiro</string>
+    <string name="timed_out">o Android interrompeu a extração por tempo; deixe o app aberto e tente de novo</string>
+    <string name="internal_error">erro interno</string>
 </resources>
