@@ -209,6 +209,6 @@ fn free_space(path: &Path) -> io::Result<u64> {
             return Err(io::Error::last_os_error());
         }
         let st = st.assume_init();
-        Ok(st.f_bavail as u64 * st.f_frsize as u64)
+        Ok(st.f_bavail * st.f_frsize) // both u64: only 64-bit ABIs are built
     }
 }

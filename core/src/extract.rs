@@ -328,9 +328,12 @@ mod tests {
         b.iter().map(|x| format!("{x:02x}")).collect()
     }
 
+    fn prod_keys() -> String {
+        format!("header_key = {}\nkey_area_key_application_00 = {}\n", hexs(&HK), hexs(&KAK))
+    }
+
     fn keys() -> Keys {
-        let prod = format!("header_key = {}\nkey_area_key_application_00 = {}\n", hexs(&HK), hexs(&KAK));
-        Keys::parse(&prod, None).unwrap()
+        Keys::parse(&prod_keys(), None).unwrap()
     }
 
     fn pad(v: &[u8]) -> Vec<u8> {
@@ -732,5 +735,17 @@ mod tests {
         let wrong = Keys::parse(&format!("header_key = {}\n", "00".repeat(32)), None).unwrap();
         let err = Nca::open(temp(&nca), &wrong).err().unwrap();
         assert!(err.to_string().contains("header_key"));
+    }
+
+    /// Synthetic inputs for the Android tests: `cargo test -p ersa-core fixtures -- --ignored`
+    #[test]
+    #[ignore = "writes into android/"]
+    fn write_android_fixtures() {
+        let assets = Path::new(env!("CARGO_MANIFEST_DIR")).join("../android/app/src/androidTest/assets");
+        fs::create_dir_all(&assets).unwrap();
+        nsp(&assets, "base.bin", &[base_nca(&base_romfs())]);
+        nsp(&assets, "update.bin", &[update_nca(BASE_ID)]);
+        nsp(&assets, "dlc.bin", &[dlc_nca(BASE_ID + 0x1001, "one.bin")]);
+        fs::write(assets.join("keys.txt"), prod_keys()).unwrap();
     }
 }

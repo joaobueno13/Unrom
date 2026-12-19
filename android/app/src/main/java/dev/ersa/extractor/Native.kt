@@ -1,0 +1,44 @@
+package dev.ersa.extractor
+
+/** Built by jni/src/lib.rs; keep names and signatures in step with it. */
+class Summary(
+    val files: Long,
+    val bytes: Long,
+    /** The ROM also holds an update that was not asked for. */
+    val bundledUpdate: Boolean,
+    /** Output paths that appeared more than once; the last one was kept. */
+    val overwritten: Array<String>,
+)
+
+object Native {
+    init {
+        System.loadLibrary("ersa")
+    }
+
+    /** Throws [java.io.IOException] if the keys are malformed or cannot open any ROM. */
+    @JvmStatic
+    external fun checkKeys(prod: String, title: String?)
+
+    /**
+     * Blocks until done. [fds] are the ROM, the update if [hasUpdate], then the DLCs; they are always
+     * closed. Throws [java.io.IOException], or [java.util.concurrent.CancellationException] after [cancel].
+     */
+    @JvmStatic
+    external fun extract(
+        fds: IntArray,
+        names: Array<String>,
+        hasUpdate: Boolean,
+        prod: String,
+        title: String?,
+        out: String,
+        mergeDlc: Boolean,
+    ): Summary
+
+    /** Bytes written and total; the total is 0 while the inputs are being checked. */
+    @JvmStatic
+    external fun progress(): LongArray
+
+    /** Stops the running extraction; does nothing to a later one. */
+    @JvmStatic
+    external fun cancel()
+}
