@@ -79,12 +79,13 @@ class ExtractionService : Service() {
             poll.cancelAndJoin() // or a late update could replace the final notification
             lock.release()
         }
-        Extraction.publish(end)
         if (!timedOut) {
             show(end)
             stopForeground(STOP_FOREGROUND_DETACH)
             stopSelf()
         }
+        // Last: it allows a new start, which the stopSelf above would otherwise kill.
+        Extraction.publish(end)
     }
 
     private fun extract(request: Request): State {

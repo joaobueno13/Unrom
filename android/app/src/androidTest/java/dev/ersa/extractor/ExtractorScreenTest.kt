@@ -1,0 +1,93 @@
+package dev.ersa.extractor
+
+import android.net.Uri
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+
+@RunWith(AndroidJUnit4::class)
+class ExtractorScreenTest {
+    @get:Rule
+    val compose = createComposeRule()
+
+    private fun picked(name: String) = Picked(Uri.parse("content://x/$name"), name)
+
+    private val ready = Selection(rom = picked("jogo.nsp"), out = "/storage/emulated/0/Download/ersa")
+    private var extracted = 0
+
+    private fun show(selection: Selection = ready, state: State = State.Idle, hasAccess: Boolean = true) {
+        compose.setContent {
+            ExtractorScreen(
+                Ui(hasProd = true, hasTitle = false, selection = selection, state = state, error = null),
+                Actions(hasStorageAccess = { hasAccess }, extract = { extracted++ }),
+            )
+        }
+    }
+
+    @Test
+    fun canExtractNeedsKeysRomAndOutput() {
+        assertTrue(canExtract(true, ready, State.Idle))
+        assertTrue(canExtract(true, ready, State.Failed("x")))
+        assertFalse(canExtract(false, ready, State.Idle))
+        assertFalse(canExtract(true, ready.copy(rom = null), State.Idle))
+        assertFalse(canExtract(true, ready.copy(out = null), State.Idle))
+        assertFalse(canExtract(true, ready, State.Checking))
+    }
+
+    @Test
+    fun dlcsAreSortedByName() {
+        val sorted = sortDlcs(listOf(picked("b.nsp"), picked("C.nsp"), picked("a.nsp")))
+        assertEquals(listOf("a.nsp", "b.nsp", "C.nsp"), sorted.map { it.name })
+    }
+
+    @Test
+    fun extractIsDisabledWithoutRom() {
+        show(ready.copy(rom = null))
+        compose.onNodeWithTag("extract").performScrollTo().assertIsNotEnabled()
+    }
+
+    @Test
+    fun extractStarts() {
+        show()
+        compose.onNodeWithTag("extract").performScrollTo().assertIsEnabled().performClick()
+        assertEquals(1, extracted)
+    }
+
+    @Test
+    fun needsPermissionWhenRevoked() {
+        show(hasAccess = false)
+        compose.onNodeWithTag("extract").performScrollTo().performClick()
+        compose.onNodeWithText("Acesso a todos os arquivos").assertIsDisplayed()
+        assertEquals(0, extracted)
+    }
+
+    @Test
+    fun choicesAreLockedWhileRunning() {
+        show(state = State.Running(50, 100, 10))
+        for (tag in listOf("prod", "title", "rom", "update", "dlcs", "out", "merge")) {
+            compose.onNodeWithTag(tag).performScrollTo().assertIsNotEnabled()
+        }
+        compose.onNodeWithTag("cancel").performScrollTo().assertIsEnabled()
+        compose.onNodeWithText("50%", substring = true).assertIsDisplayed()
+    }
+
+    @Test
+    fun doneShowsWarnings() {
+        val summary = Summary(6, 2_000_000, true, arrayOf("romfs/sub/b.txt"))
+        show(state = State.Done(summary, 2000))
+        compose.onNodeWithText("já traz um update", substring = true).performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("romfs/sub/b.txt", substring = true).performScrollTo().assertIsDisplayed()
+    }
+}

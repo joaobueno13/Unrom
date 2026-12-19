@@ -16,4 +16,39 @@
     <string name="missing_prod_keys">escolha prod.keys primeiro</string>
     <string name="timed_out">o Android interrompeu a extração por tempo; deixe o app aberto e tente de novo</string>
     <string name="internal_error">erro interno</string>
+
+    <string name="prod_keys">prod.keys</string>
+    <string name="title_keys">title.keys</string>
+    <string name="key_saved">guardada no app</string>
+    <string name="key_required">obrigatória</string>
+    <string name="optional">opcional</string>
+    <string name="rom">ROM base</string>
+    <string name="rom_hint">arquivo .nsp ou .xci</string>
+    <string name="update">Update</string>
+    <string name="dlcs">DLCs</string>
+    <string name="out">Saída</string>
+    <string name="out_hint">crie ou escolha uma subpasta; o Android não aceita a pasta Download em si</string>
+    <string name="unsupported_folder">escolha uma pasta da memória interna ou do cartão SD</string>
+    <string name="merge_dlc">Juntar DLCs no mesmo romfs</string>
+    <string name="extract">Extrair</string>
+    <string name="clear">Limpar</string>
+    <string name="clear_item">Limpar %1$s</string>
+
+    <string name="access_title">Acesso a todos os arquivos</string>
+    <string name="access_text">O ERSA grava milhares de arquivos direto na pasta de saída, e para isso o Android exige esta permissão. Ative-a para o ERSA na próxima tela, volte e toque em Extrair de novo.</string>
+    <string name="open_settings">Abrir configurações</string>
+    <string name="not_now">Agora não</string>
+
+    <string name="summary">%1$s · %2$s em %3$s · %4$s/s</string>
+    <string name="bundled_update">A ROM já traz um update, que não foi aplicado. Para aplicá-lo, escolha o mesmo arquivo também em Update.</string>
+    <plurals name="files">
+        <item quantity="one">%1$d arquivo</item>
+        <item quantity="many">%1$d arquivos</item>
+        <item quantity="other">%1$d arquivos</item>
+    </plurals>
+    <plurals name="repeated">
+        <item quantity="one">%1$d arquivo apareceu mais de uma vez; ficou o último:</item>
+        <item quantity="many">%1$d arquivos apareceram mais de uma vez; ficou o último. Os primeiros:</item>
+        <item quantity="other">%1$d arquivos apareceram mais de uma vez; ficou o último. Os primeiros:</item>
+    </plurals>
 </resources>

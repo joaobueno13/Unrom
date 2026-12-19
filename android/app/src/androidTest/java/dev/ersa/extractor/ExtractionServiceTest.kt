@@ -75,6 +75,16 @@ class ExtractionServiceTest {
     }
 
     @Test
+    fun canStartAgainRightAfterFinishing() {
+        repeat(20) {
+            out.deleteRecursively()
+            assertTrue(ExtractionService.start(context, request()))
+            val done = finish()
+            assertTrue("$done", done is State.Done)
+        }
+    }
+
+    @Test
     fun secondStartIsIgnored() {
         val many = List(300) { input("dlc.bin") }
         assertTrue(ExtractionService.start(context, request(many, merge = true)))
