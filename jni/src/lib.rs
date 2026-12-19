@@ -1,0 +1,214 @@
+//! JNI bridge for `dev.ersa.extractor.Native`.
+#![cfg(unix)]
+use ersa_core::extract::{self, Input, Job};
+use ersa_core::{io::SubFile, keys::Keys};
+use jni::errors::ErrorPolicy;
+use jni::objects::{JClass, JIntArray, JLongArray, JObject, JObjectArray, JString, JValue};
+use jni::strings::JNIString;
+use jni::sys::{jboolean, jlong};
+use jni::{Env, EnvUnowned, jni_sig, jni_str};
+use std::any::Any;
+use std::ffi::CString;
+use std::fs::File;
+use std::os::{fd::FromRawFd, unix::ffi::OsStrExt};
+use std::path::Path;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::Relaxed, Ordering::SeqCst};
+use std::{io, mem::MaybeUninit};
+
+static RUNNING: AtomicBool = AtomicBool::new(false);
+static CANCEL: AtomicBool = AtomicBool::new(false);
+static DONE: AtomicU64 = AtomicU64::new(0);
+static TOTAL: AtomicU64 = AtomicU64::new(0);
+
+#[derive(Debug)]
+enum Error {
+    Io(io::Error),
+    Jni,
+}
+
+impl From<io::Error> for Error {
+    fn from(e: io::Error) -> Self {
+        Self::Io(e)
+    }
+}
+
+impl From<jni::errors::Error> for Error {
+    fn from(_: jni::errors::Error) -> Self {
+        Self::Jni
+    }
+}
+
+/// Failures become `IOException`, a cancelled extraction `CancellationException`.
+struct Throw;
+
+impl<T: Default> ErrorPolicy<T, Error> for Throw {
+    type Captures<'local: 'method, 'method> = ();
+
+    fn on_error<'local: 'method, 'method>(
+        env: &mut Env<'local>,
+        _: &mut Self::Captures<'local, 'method>,
+        err: Error,
+    ) -> jni::errors::Result<T> {
+        if env.exception_check() {
+            return Ok(T::default());
+        }
+        // `throw_new` reports the exception it has just thrown as an error; Java gets it on return.
+        let _ = match err {
+            Error::Io(e) if extract::is_cancelled(&e) => {
+                env.throw_new(jni_str!("java/util/concurrent/CancellationException"), jni_str!("cancelado"))
+            }
+            Error::Io(e) => env.throw_new(jni_str!("java/io/IOException"), JNIString::from(e.to_string())),
+            Error::Jni => env.throw_new(jni_str!("java/io/IOException"), jni_str!("erro interno")),
+        };
+        Ok(T::default())
+    }
+
+    fn on_panic<'local: 'method, 'method>(
+        env: &mut Env<'local>,
+        _: &mut Self::Captures<'local, 'method>,
+        _payload: Box<dyn Any + Send + 'static>,
+    ) -> jni::errors::Result<T> {
+        // The payload could quote file contents, so it is not passed on.
+        let _ = env.throw_new(jni_str!("java/io/IOException"), jni_str!("erro interno"));
+        Ok(T::default())
+    }
+}
+
+fn load_keys(env: &Env, prod: &JString, title: &JString) -> Result<Keys, Error> {
+    let title = if title.is_null() { None } else { Some(title.try_to_string(env)?) };
+    let keys = Keys::parse(&prod.try_to_string(env)?, title.as_deref())?;
+    keys.validate()?;
+    Ok(keys)
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_dev_ersa_extractor_Native_checkKeys<'l>(
+    mut env: EnvUnowned<'l>,
+    _class: JClass<'l>,
+    prod: JString<'l>,
+    title: JString<'l>,
+) {
+    env.with_env(|env| load_keys(env, &prod, &title).map(|_| ())).resolve::<Throw>()
+}
+
+#[unsafe(no_mangle)]
+#[allow(clippy::too_many_arguments)] // mirrors the Kotlin signature
+pub extern "system" fn Java_dev_ersa_extractor_Native_extract<'l>(
+    mut env: EnvUnowned<'l>,
+    _class: JClass<'l>,
+    fds: JIntArray<'l>,
+    names: JObjectArray<'l, JString<'l>>,
+    has_update: jboolean,
+    prod: JString<'l>,
+    title: JString<'l>,
+    out: JString<'l>,
+    merge_dlc: jboolean,
+) -> JObject<'l> {
+    env.with_env(|env| -> Result<JObject<'l>, Error> {
+        // First of all, so that every descriptor is closed whatever happens next.
+        let files = own_files(env, &fds)?;
+
+        let _running = Running::start()?;
+        let mut inputs = Vec::new();
+        for (i, file) in files.into_iter().enumerate() {
+            let name = names.get_element(env, i)?.try_to_string(env)?;
+            inputs.push(Input { name, file: SubFile::from_file(file)? });
+        }
+        let mut inputs = inputs.into_iter();
+        let Some(rom) = inputs.next() else {
+            return Err(io::Error::other("erro interno").into());
+        };
+        let job = Job {
+            rom,
+            update: if has_update { inputs.next() } else { None },
+            dlcs: inputs.collect(),
+            out: out.try_to_string(env)?.into(),
+            merge_dlc,
+            free_space: Some(free_space),
+        };
+        let mut keys = load_keys(env, &prod, &title)?;
+        let stats = extract::extract(&job, &mut keys, &mut |done, total| {
+            DONE.store(done, Relaxed);
+            TOTAL.store(total, Relaxed);
+            !CANCEL.load(Relaxed)
+        })?;
+
+        let overwritten = JObjectArray::<JString>::new(env, stats.overwritten.len(), JString::null())?;
+        for (i, path) in stats.overwritten.iter().enumerate() {
+            let path = JString::new(env, path.to_string_lossy())?;
+            overwritten.set_element(env, i, &path)?;
+            env.delete_local_ref(path); // the local reference table is small
+        }
+        Ok(env.new_object(
+            jni_str!("dev/ersa/extractor/Summary"),
+            jni_sig!("(JJZ[Ljava/lang/String;)V"),
+            &[
+                JValue::Long(stats.files as jlong),
+                JValue::Long(stats.bytes as jlong),
+                JValue::Bool(stats.bundled_update),
+                JValue::Object(&overwritten),
+            ],
+        )?)
+    })
+    .resolve::<Throw>()
+}
+
+/// `[written, total]`; the total is 0 until the inputs have been checked.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_dev_ersa_extractor_Native_progress<'l>(
+    mut env: EnvUnowned<'l>,
+    _class: JClass<'l>,
+) -> JLongArray<'l> {
+    env.with_env(|env| -> Result<_, Error> {
+        let array = JLongArray::new(env, 2)?;
+        array.set_region(env, 0, &[DONE.load(Relaxed) as jlong, TOTAL.load(Relaxed) as jlong])?;
+        Ok(array)
+    })
+    .resolve::<Throw>()
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_dev_ersa_extractor_Native_cancel<'l>(_env: EnvUnowned<'l>, _class: JClass<'l>) {
+    CANCEL.store(true, Relaxed);
+}
+
+fn own_files(env: &Env, fds: &JIntArray) -> Result<Vec<File>, Error> {
+    let mut raw = vec![-1; fds.len(env)?];
+    fds.get_region(env, 0, &mut raw)?;
+    // SAFETY: Kotlin detached these descriptors for this call, so nothing else owns them.
+    Ok(raw.into_iter().filter(|&fd| fd >= 0).map(|fd| unsafe { File::from_raw_fd(fd) }).collect())
+}
+
+/// Held while extracting; released on return, error or panic.
+struct Running;
+
+impl Running {
+    fn start() -> io::Result<Self> {
+        if RUNNING.swap(true, SeqCst) {
+            return Err(io::Error::other("já há uma extração em andamento"));
+        }
+        CANCEL.store(false, Relaxed);
+        DONE.store(0, Relaxed);
+        TOTAL.store(0, Relaxed);
+        Ok(Self)
+    }
+}
+
+impl Drop for Running {
+    fn drop(&mut self) {
+        RUNNING.store(false, SeqCst);
+    }
+}
+
+fn free_space(path: &Path) -> io::Result<u64> {
+    let path = CString::new(path.as_os_str().as_bytes())?;
+    let mut st = MaybeUninit::<libc::statvfs>::uninit();
+    // SAFETY: `path` is NUL-terminated and `st` is only read after statvfs filled it.
+    unsafe {
+        if libc::statvfs(path.as_ptr(), st.as_mut_ptr()) != 0 {
+            return Err(io::Error::last_os_error());
+        }
+        let st = st.assume_init();
+        Ok(st.f_bavail as u64 * st.f_frsize as u64)
+    }
+}

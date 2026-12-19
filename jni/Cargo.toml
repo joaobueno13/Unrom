@@ -1,0 +1,13 @@
+[package]
+name = "ersa-jni"
+version = "0.1.0"
+edition = "2024"
+
+[lib]
+name = "ersa"
+crate-type = ["cdylib"]
+
+[target.'cfg(unix)'.dependencies]
+ersa-core = { path = "../core" }
+jni = "0.22"
+libc = "0.2"

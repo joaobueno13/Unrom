@@ -33,6 +33,14 @@ impl Keys {
         self.get("header_key").or_else(|| self.derive_header_key())
     }
 
+    /// Errors if these keys cannot open any NCA.
+    pub fn validate(&self) -> io::Result<()> {
+        match self.header_key() {
+            Some(_) => Ok(()),
+            None => bad("prod.keys sem header_key"),
+        }
+    }
+
     pub fn key_area_key_app(&self, generation: u8) -> Option<[u8; 16]> {
         self.get(&indexed("key_area_key_application", generation))
             .or_else(|| self.derive_key_area_key_app(generation))
@@ -166,6 +174,15 @@ mod tests {
         rid[15] = 0x0a;
         assert_eq!(k.title_key(&rid).unwrap()[0], 0xff);
         assert_eq!(k.title_key_count(), 1);
+    }
+
+    #[test]
+    fn prod_without_header_key_is_error() {
+        let title_keys = format!("{} = {}\n", "01".repeat(16), "02".repeat(16));
+        let e = Keys::parse(&title_keys, None).unwrap().validate().unwrap_err();
+        assert!(e.to_string().contains("header_key"));
+        let prod = format!("header_key = {}\n", "11".repeat(32));
+        assert!(Keys::parse(&prod, None).unwrap().validate().is_ok());
     }
 
     #[test]
