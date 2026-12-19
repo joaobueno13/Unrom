@@ -40,6 +40,10 @@ Enquanto extrai, tudo fica em `unromfs-incompleto/`, e só vai para o lugar fina
 - Não extrai jogos com romfs comprimido ou esparso; nesses casos mostra um erro.
 - Não confere os hashes do jogo: um dump com defeito pode gerar arquivos com defeito.
 
+## Próximas versões
+
+A ideia é fazer mais jogos funcionarem (1.1), abrir `.nsz` e `.xcz` (1.2) e dar mais controle sobre a extração (1.3). É uma intenção, não uma promessa; os detalhes estão no [planejamento](docs/planejamento.md).
+
 ## Relatar erros
 
 Abra uma *issue* no GitHub com:

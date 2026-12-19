@@ -9,8 +9,15 @@
 *.tik
 *.cert
 
+# Pedaços de jogos: código, dados, nome e ícone
+*.nso
+*.npdm
+*.nacp
+icon_*.dat
+
 # Saída de extrações
 /out/
+/dlc/
 romfs/
 exefs/
 unromfs-incompleto/
@@ -52,3 +59,4 @@ desktop.ini
 *.log
 .superpowers/
 .claude/settings.local.json
+.claude/worktrees/
