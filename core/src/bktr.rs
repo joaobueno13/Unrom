@@ -1,0 +1,317 @@
+//! Update RomFS (BKTR): a virtual section stitched from the base and the update.
+use crate::io::{Storage, bad, check_window, u32le, u64le};
+use crate::nca::Section;
+use std::{io, sync::Arc};
+
+/// Size of a table node and of each entry bucket; both start with a 0x10-byte header.
+const NODE: usize = 0x4000;
+const HEADER: usize = 0x10;
+/// Offsets that fit in the root node.
+const MAX_BUCKETS: usize = (NODE - HEADER) / 8;
+
+/// From `virt` on, data comes from `phys` in the update or in the base section.
+struct Reloc {
+    virt: u64,
+    phys: u64,
+    from_patch: bool,
+}
+
+/// From `offset` on, the update section is encrypted with this counter value.
+struct Subsection {
+    offset: u64,
+    ctr: u32,
+}
+
+/// Base + update RomFS section, resolved on each read. Offsets are virtual.
+#[derive(Clone)]
+pub struct Patched {
+    patch: Section,
+    base: Option<Section>,
+    relocs: Arc<[Reloc]>,
+    relocs_end: u64,
+    subs: Arc<[Subsection]>,
+    subs_end: u64,
+    start: u64,
+    len: u64,
+}
+
+impl Patched {
+    /// `patch` and `base` are whole sections; `info` is the FS header's PatchInfo (0x40 bytes).
+    pub fn new(patch: Section, base: Option<Section>, info: &[u8]) -> io::Result<Self> {
+        let (entries, total) = read_table(&patch, &info[..0x20], 0x14)?;
+        let relocs: Arc<[Reloc]> = entries
+            .chunks_exact(0x14)
+            .map(|e| Reloc { virt: u64le(e, 0), phys: u64le(e, 8), from_patch: u32le(e, 0x10) != 0 })
+            .collect();
+        check_order(relocs.iter().map(|r| r.virt), total)?;
+
+        let (entries, _) = read_table(&patch, &info[0x20..], 0x10)?;
+        let subs: Arc<[Subsection]> = entries
+            .chunks_exact(0x10)
+            .map(|e| Subsection { offset: u64le(e, 0), ctr: u32le(e, 0xC) })
+            .collect();
+        // The tables come right after the data and are not covered by the subsection counters.
+        let subs_end = u64le(info, 0);
+        check_order(subs.iter().map(|s| s.offset), subs_end)?;
+
+        Ok(Self { patch, base, relocs, relocs_end: total, subs, subs_end, start: 0, len: total })
+    }
+
+    fn read_patch(&self, mut pos: u64, mut buf: &mut [u8]) -> io::Result<()> {
+        check_window(pos, buf.len() as u64, self.subs_end)?;
+        while !buf.is_empty() {
+            let i = self.subs.partition_point(|s| s.offset <= pos);
+            let end = self.subs.get(i).map_or(self.subs_end, |s| s.offset);
+            let n = (end - pos).min(buf.len() as u64) as usize;
+            let (part, rest) = buf.split_at_mut(n);
+            self.patch.with_ctr_low(self.subs[i - 1].ctr).read_at(pos, part)?;
+            pos += n as u64;
+            buf = rest;
+        }
+        Ok(())
+    }
+}
+
+impl Storage for Patched {
+    fn len(&self) -> u64 {
+        self.len
+    }
+
+    fn slice(&self, offset: u64, len: u64) -> io::Result<Self> {
+        check_window(offset, len, self.len)?;
+        Ok(Self { start: self.start + offset, len, ..self.clone() })
+    }
+
+    fn read_at(&self, pos: u64, mut buf: &mut [u8]) -> io::Result<()> {
+        check_window(pos, buf.len() as u64, self.len)?;
+        let mut pos = self.start + pos;
+        while !buf.is_empty() {
+            // The first entry is at 0 (checked in `new`), so there is always one before `i`.
+            let i = self.relocs.partition_point(|r| r.virt <= pos);
+            let r = &self.relocs[i - 1];
+            let end = self.relocs.get(i).map_or(self.relocs_end, |r| r.virt);
+            let n = (end - pos).min(buf.len() as u64) as usize;
+            let (part, rest) = buf.split_at_mut(n);
+            let Some(phys) = r.phys.checked_add(pos - r.virt) else {
+                return bad("BKTR: offset inválido");
+            };
+            match &self.base {
+                _ if r.from_patch => self.read_patch(phys, part)?,
+                Some(base) => base.read_at(phys, part)?,
+                None => return bad("update usa dados da base, mas a base não tem RomFS"),
+            }
+            pos += n as u64;
+            buf = rest;
+        }
+        Ok(())
+    }
+}
+
+/// Reads a bucket table; returns its entries, concatenated, and the end offset it covers.
+fn read_table(sec: &Section, info: &[u8], entry_size: usize) -> io::Result<(Vec<u8>, u64)> {
+    if &info[0x10..0x14] != b"BKTR" {
+        return bad("BKTR: magic inválido");
+    }
+    let table = sec.slice(u64le(info, 0), u64le(info, 8))?;
+    let root = table.read_vec(0, NODE)?;
+    let buckets = u32le(&root, 4) as usize;
+    if buckets == 0 || buckets > MAX_BUCKETS {
+        return bad(format!("BKTR: {buckets} buckets"));
+    }
+    let mut entries = Vec::new();
+    for i in 1..=buckets {
+        let bucket = table.read_vec((i * NODE) as u64, NODE)?;
+        let n = u32le(&bucket, 4) as usize;
+        if n == 0 || n > (NODE - HEADER) / entry_size {
+            return bad(format!("BKTR: bucket com {n} entradas"));
+        }
+        entries.extend_from_slice(&bucket[HEADER..HEADER + n * entry_size]);
+    }
+    Ok((entries, u64le(&root, 8)))
+}
+
+/// Offsets must start at 0, strictly grow and stay below `end`, or lookups would misbehave.
+fn check_order(offsets: impl Iterator<Item = u64> + Clone, end: u64) -> io::Result<()> {
+    let nexts = offsets.clone().skip(1).chain([end]);
+    if offsets.clone().next() != Some(0) || offsets.zip(nexts).any(|(a, b)| a >= b) {
+        return bad("BKTR: tabela fora de ordem");
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+pub(crate) mod tests {
+    use super::*;
+    use crate::crypto::ctr_apply;
+    use crate::pfs::tests::temp;
+
+    const KEY: [u8; 16] = [0x44; 16];
+    const SECURE: u64 = 0xAABB << 32;
+    const GENERATION: u64 = 0x99;
+    /// Where the section starts inside the fake NCA; CTR counts from the NCA start.
+    const AT: usize = 0x200;
+
+    pub type Reloc = (u64, u64, u32);
+
+    /// Plaintext update section, its encryption runs, and the PatchInfo (fsh 0x100..0x140).
+    pub struct Image {
+        pub body: Vec<u8>,
+        pub ctrs: Vec<(usize, u64)>,
+        pub info: Vec<u8>,
+    }
+
+    fn table(buckets: &[(u64, Vec<Vec<u8>>)], end: u64) -> Vec<u8> {
+        let mut out = [0u32.to_le_bytes(), (buckets.len() as u32).to_le_bytes()].concat();
+        out.extend(end.to_le_bytes());
+        buckets.iter().for_each(|b| out.extend(b.0.to_le_bytes()));
+        out.resize(0x4000, 0);
+        for (i, (_, entries)) in buckets.iter().enumerate() {
+            out.extend((i as u32).to_le_bytes());
+            out.extend((entries.len() as u32).to_le_bytes());
+            out.extend(buckets.get(i + 1).map_or(end, |b| b.0).to_le_bytes());
+            out.extend(entries.concat());
+            out.resize(0x4000 * (i + 2), 0);
+        }
+        out
+    }
+
+    /// `data` must be 16-byte aligned. Each inner slice is one table bucket.
+    pub fn image(data: &[u8], relocs: &[&[Reloc]], subs: &[&[(u64, u32)]], total: u64) -> Image {
+        let reloc_buckets: Vec<_> = relocs
+            .iter()
+            .map(|b| {
+                let es = b.iter().map(|&(v, p, f)| [&v.to_le_bytes()[..], &p.to_le_bytes(), &f.to_le_bytes()].concat());
+                (b[0].0, es.collect())
+            })
+            .collect();
+        let sub_buckets: Vec<_> = subs
+            .iter()
+            .map(|b| {
+                let es = b.iter().map(|&(o, c)| [&o.to_le_bytes()[..], &[0; 4], &c.to_le_bytes()].concat());
+                (b[0].0, es.collect())
+            })
+            .collect();
+        let rt = table(&reloc_buckets, total);
+        let rt_at = data.len() as u64;
+        let st_at = rt_at + rt.len() as u64;
+        let st = table(&sub_buckets, st_at);
+        let mut info = Vec::new();
+        for (at, len) in [(rt_at, rt.len() as u64), (st_at, st.len() as u64)] {
+            info.extend(at.to_le_bytes());
+            info.extend(len.to_le_bytes());
+            info.extend(b"BKTR");
+            info.extend([0; 12]);
+        }
+        let mut ctrs: Vec<_> = subs.concat().iter().map(|&(o, c)| (o as usize, SECURE | c as u64)).collect();
+        ctrs.push((data.len(), SECURE | GENERATION));
+        Image { body: [data, &rt, &st].concat(), ctrs, info }
+    }
+
+    fn patch_section(img: &Image) -> Section {
+        let mut file = vec![0; AT];
+        file.extend(&img.body);
+        for (n, &(from, ctr)) in img.ctrs.iter().enumerate() {
+            let to = img.ctrs.get(n + 1).map_or(img.body.len(), |c| c.0);
+            ctr_apply(&KEY, ctr, (AT + from) as u64, &mut file[AT + from..AT + to]);
+        }
+        let len = img.body.len() as u64;
+        Section { raw: temp(&file), base: AT as u64, len, key: Some(KEY), ctr_upper: SECURE | GENERATION }
+    }
+
+    fn base_section(bytes: &[u8]) -> Section {
+        Section { raw: temp(bytes), base: 0, len: bytes.len() as u64, key: None, ctr_upper: 0 }
+    }
+
+    fn base_bytes() -> Vec<u8> {
+        (0..0x140u32).map(|i| i as u8 ^ 0x5A).collect()
+    }
+
+    fn patch_bytes() -> Vec<u8> {
+        (0..0x80u32).map(|i| (i * 3) as u8).collect()
+    }
+
+    fn sample() -> Image {
+        image(
+            &patch_bytes(),
+            &[&[(0, 0x20, 0), (0x30, 0, 1)], &[(0x55, 0x100, 0), (0x80, 0x30, 1)]],
+            &[&[(0, 7), (0x20, 8)], &[(0x40, 9), (0x60, 10)]],
+            0xC0,
+        )
+    }
+
+    fn expected() -> Vec<u8> {
+        let (b, p) = (base_bytes(), patch_bytes());
+        [&b[0x20..0x50], &p[..0x25], &b[0x100..0x12B], &p[0x30..0x70]].concat()
+    }
+
+    fn open(img: &Image) -> io::Result<Patched> {
+        Patched::new(patch_section(img), Some(base_section(&base_bytes())), &img.info)
+    }
+
+    #[test]
+    fn reads_across_base_and_patch() {
+        let (p, want) = (open(&sample()).unwrap(), expected());
+        assert_eq!(p.len(), 0xC0);
+        assert_eq!(p.read_vec(0, 0xC0).unwrap(), want);
+        for i in 0..0xC0 - 37 {
+            assert_eq!(p.read_vec(i as u64, 37).unwrap(), want[i..i + 37], "window at {i:#x}");
+        }
+        assert!(p.read_vec(0xB0, 0x11).is_err());
+    }
+
+    #[test]
+    fn slice_matches_full_view() {
+        let s = open(&sample()).unwrap().slice(0x28, 0x70).unwrap();
+        assert_eq!(s.len(), 0x70);
+        assert_eq!(s.slice(8, 0x60).unwrap().read_vec(0, 0x60).unwrap(), expected()[0x30..0x90]);
+        assert!(s.read_vec(0x60, 0x11).is_err());
+        assert!(s.slice(0x60, 0x11).is_err());
+    }
+
+    #[test]
+    fn malformed_tables_are_errors() {
+        let (rt, st) = (0x80, 0x80 + 0x4000 * 3);
+        let max = u32::MAX.to_le_bytes();
+        let cases: [(&str, usize, &[u8]); 11] = [
+            ("reloc: no buckets", rt + 4, &[0; 4]),
+            ("reloc: too many buckets", rt + 4, &max),
+            ("reloc: empty bucket", rt + 0x4004, &[0; 4]),
+            ("reloc: too many entries", rt + 0x4004, &max),
+            ("reloc: first not zero", rt + 0x4010, &[1]),
+            ("reloc: out of order", rt + 0x4010 + 0x14, &[0x60]),
+            ("reloc: entry past end", rt + 8, &[0x70]),
+            ("sub: no buckets", st + 4, &[0; 4]),
+            ("sub: too many entries", st + 0x4004, &max),
+            ("sub: out of order", st + 0x4010 + 0x10, &[0x50]),
+            ("sub: entry past end", st + 0x8010 + 0x10, &[0x90]),
+        ];
+        for (what, at, bytes) in cases {
+            let mut img = sample();
+            img.body[at..at + bytes.len()].copy_from_slice(bytes);
+            assert!(open(&img).is_err(), "{what}");
+        }
+        for at in [0x10, 0x30] {
+            let mut img = sample();
+            img.info[at] = b'X';
+            assert!(open(&img).is_err(), "magic at {at:#x}");
+        }
+    }
+
+    #[test]
+    fn base_out_of_range_is_error() {
+        let edge = image(&patch_bytes(), &[&[(0, 0x138, 0)]], &[&[(0, 7)]], 0x10);
+        assert_eq!(open(&edge).unwrap().read_vec(0, 8).unwrap(), base_bytes()[0x138..]);
+        for phys in [0x138, u64::MAX - 4] {
+            let img = image(&patch_bytes(), &[&[(0, phys, 0)]], &[&[(0, 7)]], 0x10);
+            assert!(open(&img).unwrap().read_vec(8, 8).is_err(), "{phys:#x}");
+        }
+    }
+
+    #[test]
+    fn missing_base_is_error() {
+        let img = sample();
+        let p = Patched::new(patch_section(&img), None, &img.info).unwrap();
+        assert!(p.read_vec(0, 4).unwrap_err().to_string().contains("base"));
+        assert_eq!(p.read_vec(0x30, 0x25).unwrap(), patch_bytes()[..0x25]);
+    }
+}

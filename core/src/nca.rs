@@ -1,4 +1,5 @@
 //! NCA: XTS-encrypted header, content key (key area or title key), AES-CTR sections.
+use crate::bktr::Patched;
 use crate::crypto::{ctr_apply, ecb_dec, xts_dec};
 use crate::io::{Storage, SubFile, bad, check_window, u32le, u64le};
 use crate::keys::Keys;
@@ -70,6 +71,23 @@ impl Nca {
         }
     }
 
+    /// True for an update NCA, whose RomFS only makes sense on top of a base.
+    pub fn is_patch(&self) -> bool {
+        (0..4).any(|i| {
+            u32le(&self.hdr, 0x244 + i * 0x10) > u32le(&self.hdr, 0x240 + i * 0x10)
+                && self.hdr[0x404 + i * 0x200] == AES_CTR_EX
+        })
+    }
+
+    /// This update's RomFS applied over `base`; `None` if the update does not patch it.
+    pub fn patched_romfs(&self, base: &Nca) -> io::Result<Option<Patched>> {
+        let Some(s) = self.raw_section(FS_ROMFS)?.filter(|s| s.fsh[4] == AES_CTR_EX) else {
+            return Ok(None);
+        };
+        let base = base.raw_section(FS_ROMFS)?.map(|b| b.whole);
+        Patched::new(s.whole, base, &s.fsh[0x100..0x140])?.slice(s.off, s.len).map(Some)
+    }
+
     fn raw_section(&self, fs_type: u8) -> io::Result<Option<RawSection<'_>>> {
         for i in 0..4 {
             let start = u32le(&self.hdr, 0x240 + i * 0x10) as u64 * 0x200;
@@ -123,11 +141,18 @@ fn hex(b: &[u8]) -> String {
 /// Decrypted window of an NCA. `base` is relative to the NCA start, which is what CTR counts from.
 #[derive(Clone)]
 pub struct Section {
-    raw: SubFile,
-    base: u64,
-    len: u64,
-    key: Option<[u8; 16]>,
-    ctr_upper: u64,
+    pub(crate) raw: SubFile,
+    pub(crate) base: u64,
+    pub(crate) len: u64,
+    pub(crate) key: Option<[u8; 16]>,
+    pub(crate) ctr_upper: u64,
+}
+
+impl Section {
+    /// Same window with another low counter half (update subsections each have their own).
+    pub(crate) fn with_ctr_low(&self, low: u32) -> Self {
+        Self { ctr_upper: self.ctr_upper >> 32 << 32 | low as u64, ..self.clone() }
+    }
 }
 
 impl Storage for Section {
