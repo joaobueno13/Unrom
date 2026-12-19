@@ -6,6 +6,8 @@ use crate::keys::Keys;
 use std::io;
 
 pub const PROGRAM: u8 = 0;
+/// DLC contents.
+pub const PUBLIC_DATA: u8 = 5;
 pub const FS_ROMFS: u8 = 0;
 pub const FS_PFS0: u8 = 1;
 const AES_CTR: u8 = 3;

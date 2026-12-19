@@ -39,7 +39,12 @@ pub fn extract<S: Storage>(r: &S, out: &Path, buf: &mut [u8], st: &mut Stats) ->
                 return bad("RomFS: offset inválido");
             };
             let size = u64le(fe, 0x10);
-            copy_out(r, start, size, &path.join(safe_name(name)?), buf)?;
+            let file = path.join(safe_name(name)?);
+            let replaced = file.exists();
+            copy_out(r, start, size, &file, buf)?;
+            if replaced {
+                st.overwritten.push(file);
+            }
             st.files += 1;
             st.bytes += size;
             f = u32le(fe, 4);

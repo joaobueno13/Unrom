@@ -2,10 +2,13 @@
 use crate::container;
 use crate::io::{Storage, SubFile, bad, copy_out, safe_name, u32le};
 use crate::keys::Keys;
-use crate::nca::{FS_PFS0, FS_ROMFS, Nca, PROGRAM};
+use crate::nca::{FS_PFS0, FS_ROMFS, Nca, PROGRAM, PUBLIC_DATA, Section};
 use crate::pfs::read_pfs0;
 use crate::romfs;
-use std::{fs, io, path::Path};
+use std::{
+    fs, io,
+    path::{Path, PathBuf},
+};
 
 const BUF: usize = 4 << 20;
 
@@ -13,43 +16,129 @@ const BUF: usize = 4 << 20;
 pub struct Stats {
     pub files: u64,
     pub bytes: u64,
+    /// Files replaced by a later DLC when merging.
+    pub overwritten: Vec<PathBuf>,
 }
 
-/// Extracts `out/exefs` and `out/romfs` from the Program NCA of a base NSP/XCI.
-pub fn extract_base(rom: &Path, out: &Path, keys: &mut Keys) -> io::Result<Stats> {
-    let entries = container::open(&SubFile::open(rom)?)?;
-    for t in entries.iter().filter(|e| e.name.ends_with(".tik")) {
-        if let Some((rid, key)) = common_ticket(&t.data)? {
-            keys.add_title_key(rid, key);
+pub struct Job {
+    pub rom: PathBuf,
+    pub update: Option<PathBuf>,
+    pub dlcs: Vec<PathBuf>,
+    pub out: PathBuf,
+    /// Put every DLC in `out/romfs` instead of `out/dlc/<title id>/romfs`.
+    pub merge_dlc: bool,
+}
+
+/// Extracts ExeFS and RomFS with the update applied, plus the DLCs.
+/// Everything is opened before the first write, so bad inputs leave `out` untouched.
+pub fn extract(job: &Job, keys: &mut Keys) -> io::Result<Stats> {
+    for sub in ["romfs", "exefs", "dlc"] {
+        let p = job.out.join(sub);
+        if p.exists() {
+            return bad(format!("{} já existe; escolha outra pasta de saída", p.display()));
         }
     }
-    let mut program = None;
-    for e in entries.iter().filter(|e| e.name.ends_with(".nca")) {
-        let nca = Nca::open(e.data.clone(), keys)?;
-        // Several Program NCAs = multi-program title; the main one has the lowest id.
-        if nca.content_type == PROGRAM && program.as_ref().is_none_or(|p: &Nca| nca.program_id < p.program_id) {
-            program = Some(nca);
-        }
-    }
-    let Some(nca) = program else {
-        return bad("nenhum NCA de programa encontrado");
+
+    let base = in_file(&job.rom, base_program(open_ncas(&job.rom, keys)?))?;
+    let update = match &job.update {
+        Some(p) => Some(in_file(p, update_program(open_ncas(p, keys)?, base.program_id))?),
+        None => None,
     };
+    let mut exefs = None;
+    let mut romfs = None;
+    let mut patched = None;
+    if let Some(u) = &update {
+        exefs = u.section(FS_PFS0)?;
+        patched = u.patched_romfs(&base)?;
+        if patched.is_none() {
+            romfs = u.section(FS_ROMFS)?;
+        }
+    }
+    // Whatever the update does not bring comes from the base.
+    if exefs.is_none() {
+        exefs = base.section(FS_PFS0)?;
+    }
+    if romfs.is_none() && patched.is_none() {
+        romfs = base.section(FS_ROMFS)?;
+    }
+    let mut dlcs = Vec::new();
+    for p in &job.dlcs {
+        dlcs.extend(in_file(p, dlc_romfs(open_ncas(p, keys)?))?);
+    }
 
     let mut buf = vec![0u8; BUF];
     let mut st = Stats::default();
-    if let Some(exefs) = nca.section(FS_PFS0)? {
-        let dir = out.join("exefs");
+    let romfs_dir = job.out.join("romfs");
+    if let Some(exefs) = exefs {
+        let files = read_pfs0(&exefs)?;
+        let dir = job.out.join("exefs");
         fs::create_dir_all(&dir)?;
-        for f in read_pfs0(&exefs)? {
+        for f in files {
             copy_out(&f.data, 0, f.data.len(), &dir.join(safe_name(&f.name)?), &mut buf)?;
             st.files += 1;
             st.bytes += f.data.len();
         }
     }
-    if let Some(r) = nca.section(FS_ROMFS)? {
-        romfs::extract(&r, &out.join("romfs"), &mut buf, &mut st)?;
+    if let Some(r) = patched {
+        romfs::extract(&r, &romfs_dir, &mut buf, &mut st)?;
+    }
+    if let Some(r) = romfs {
+        romfs::extract(&r, &romfs_dir, &mut buf, &mut st)?;
+    }
+    for (id, r) in dlcs {
+        let dir = match job.merge_dlc {
+            true => romfs_dir.clone(),
+            false => job.out.join("dlc").join(format!("{id:016x}")).join("romfs"),
+        };
+        romfs::extract(&r, &dir, &mut buf, &mut st)?;
     }
     Ok(st)
+}
+
+/// Prefixes an error with the input file it came from.
+fn in_file<T>(path: &Path, r: io::Result<T>) -> io::Result<T> {
+    r.map_err(|e| io::Error::new(e.kind(), format!("{}: {e}", path.display())))
+}
+
+/// Every NCA in an NSP/XCI; title keys from its tickets are added to `keys`.
+fn open_ncas(path: &Path, keys: &mut Keys) -> io::Result<Vec<Nca>> {
+    let mut open = || {
+        let entries = container::open(&SubFile::open(path)?)?;
+        for t in entries.iter().filter(|e| e.name.ends_with(".tik")) {
+            if let Some((rid, key)) = common_ticket(&t.data)? {
+                keys.add_title_key(rid, key);
+            }
+        }
+        entries.into_iter().filter(|e| e.name.ends_with(".nca")).map(|e| Nca::open(e.data, keys)).collect()
+    };
+    in_file(path, open())
+}
+
+/// Several base programs = multi-program title; the main one has the lowest id.
+fn base_program(ncas: Vec<Nca>) -> io::Result<Nca> {
+    match ncas.into_iter().filter(|n| n.content_type == PROGRAM && !n.is_patch()).min_by_key(|n| n.program_id) {
+        Some(n) => Ok(n),
+        None => bad("nenhum programa base encontrado (é um update ou uma DLC?)"),
+    }
+}
+
+fn update_program(ncas: Vec<Nca>, id: u64) -> io::Result<Nca> {
+    let programs = ncas.into_iter().filter(|n| n.content_type == PROGRAM && n.program_id == id);
+    match programs.max_by_key(Nca::is_patch) {
+        Some(n) => Ok(n),
+        None => bad(format!("update é de outro jogo (esperado {id:016x})")),
+    }
+}
+
+fn dlc_romfs(ncas: Vec<Nca>) -> io::Result<Vec<(u64, Section)>> {
+    let mut out = Vec::new();
+    for n in ncas.iter().filter(|n| n.content_type == PUBLIC_DATA) {
+        out.extend(n.section(FS_ROMFS)?.map(|s| (n.program_id, s)));
+    }
+    if out.is_empty() {
+        return bad("nenhuma DLC encontrada");
+    }
+    Ok(out)
 }
 
 /// (rights id, title key) from a common RSA-2048 ticket; personalized tickets are skipped.
@@ -67,6 +156,7 @@ fn common_ticket(t: &SubFile) -> io::Result<Option<([u8; 16], [u8; 16])>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::bktr;
     use crate::crypto::{ctr_apply, ecb_enc, xts_enc};
     use crate::pfs::tests::{build as build_pfs, temp};
 
@@ -149,14 +239,71 @@ mod tests {
         [h, data].concat()
     }
 
-    fn run(tag: &str, romfs: &[u8]) -> (io::Result<Stats>, std::path::PathBuf) {
-        let nca = build_nca(PROGRAM, BASE_ID, vec![exefs_sec(b"MAINCODE"), romfs_sec(romfs)]);
-        let nsp = build_pfs(b"PFS0", 0x18, &[("p.nca", &nca)]);
-        let rom = std::env::temp_dir().join(format!("ersa-nsp-{}-{tag}", std::process::id()));
-        fs::write(&rom, nsp).unwrap();
-        let out = rom.with_extension("out");
-        let _ = fs::remove_dir_all(&out);
-        (extract_base(&rom, &out, &mut keys()), out)
+    /// Fresh folder for one test; `nsp` writes inputs there and `job` outputs to `out`.
+    fn dir(tag: &str) -> PathBuf {
+        let d = std::env::temp_dir().join(format!("ersa-extract-{}-{tag}", std::process::id()));
+        let _ = fs::remove_dir_all(&d);
+        fs::create_dir_all(&d).unwrap();
+        d
+    }
+
+    fn nsp(dir: &Path, name: &str, ncas: &[Vec<u8>]) -> PathBuf {
+        let names: Vec<_> = (0..ncas.len()).map(|i| format!("{i}.nca")).collect();
+        let files: Vec<_> = names.iter().map(String::as_str).zip(ncas.iter().map(Vec::as_slice)).collect();
+        let path = dir.join(name);
+        fs::write(&path, build_pfs(b"PFS0", 0x18, &files)).unwrap();
+        path
+    }
+
+    fn base_nca(romfs: &[u8]) -> Vec<u8> {
+        build_nca(PROGRAM, BASE_ID, vec![exefs_sec(b"MAINCODE"), romfs_sec(romfs)])
+    }
+
+    fn base_romfs() -> Vec<u8> {
+        romfs::tests::build("a.bin", "sub")
+    }
+
+    fn job(dir: &Path, base: &[u8]) -> Job {
+        Job { rom: nsp(dir, "base.nsp", &[base.to_vec()]), update: None, dlcs: vec![], out: dir.join("out"), merge_dlc: false }
+    }
+
+    fn find(hay: &[u8], needle: &[u8]) -> usize {
+        hay.windows(needle.len()).position(|w| w == needle).unwrap()
+    }
+
+    /// Update whose RomFS is the base's with a.bin changed from AAAA to BBBB.
+    fn update_nca(id: u64) -> Vec<u8> {
+        let romfs = base_romfs();
+        let at = 0x200 + find(&romfs, b"AAAA") as u64;
+        let len = romfs.len() as u64;
+        let relocs = [(0, 0, 0), (at, 0, 1), (at + 4, at + 4, 0)];
+        let img = bktr::tests::image(b"BBBB............", &[&relocs], &[&[(0, 7)]], 0x200 + len);
+        let romfs = Sec {
+            fs: FS_ROMFS,
+            enc: 4,
+            off: 0x200,
+            len,
+            body: img.body,
+            ctrs: img.ctrs,
+            extra: vec![(0x100, img.info)],
+        };
+        build_nca(PROGRAM, id, vec![exefs_sec(b"NEWCODE!"), romfs])
+    }
+
+    /// DLC with `file` plus a sub/b.txt that clashes with the base's.
+    fn dlc_nca(id: u64, file: &str) -> Vec<u8> {
+        let mut romfs = romfs::tests::build(file, "sub");
+        let at = find(&romfs, b"hello world");
+        romfs[at..at + 11].copy_from_slice(b"HELLO WORLD");
+        build_nca(PUBLIC_DATA, id, vec![romfs_sec(&romfs)])
+    }
+
+    fn read(dir: &Path, path: &str) -> Vec<u8> {
+        fs::read(dir.join("out").join(path)).unwrap_or_else(|e| panic!("{path}: {e}"))
+    }
+
+    fn error(job: &Job) -> String {
+        extract(job, &mut keys()).expect_err("job accepted").to_string()
     }
 
     fn romfs_error(extra: (usize, Vec<u8>)) -> String {
@@ -178,18 +325,103 @@ mod tests {
 
     #[test]
     fn extracts_exefs_and_romfs() {
-        let (st, out) = run("ok", &romfs::tests::build("a.bin", "sub"));
-        assert_eq!(st.unwrap(), Stats { files: 4, bytes: 8 + 4 + 4 + 11 });
-        assert_eq!(fs::read(out.join("exefs/main")).unwrap(), b"MAINCODE");
-        assert_eq!(fs::read(out.join("exefs/main.npdm")).unwrap(), b"NPDM");
-        assert_eq!(fs::read(out.join("romfs/a.bin")).unwrap(), b"AAAA");
-        assert_eq!(fs::read(out.join("romfs/sub/b.txt")).unwrap(), b"hello world");
+        let d = dir("base");
+        let st = extract(&job(&d, &base_nca(&base_romfs())), &mut keys()).unwrap();
+        assert_eq!(st, Stats { files: 4, bytes: 8 + 4 + 4 + 11, overwritten: vec![] });
+        assert_eq!(read(&d, "exefs/main"), b"MAINCODE");
+        assert_eq!(read(&d, "exefs/main.npdm"), b"NPDM");
+        assert_eq!(read(&d, "romfs/a.bin"), b"AAAA");
+        assert_eq!(read(&d, "romfs/sub/b.txt"), b"hello world");
+        assert!(!d.join("out/dlc").exists());
     }
 
     #[test]
     fn rejects_path_traversal() {
-        let (st, _) = run("trav", &romfs::tests::build("a.bin", ".."));
-        assert!(st.is_err());
+        let d = dir("traversal");
+        assert!(error(&job(&d, &base_nca(&romfs::tests::build("a.bin", "..")))).contains("nome de arquivo"));
+    }
+
+    #[test]
+    fn update_is_applied() {
+        let d = dir("update");
+        let update = Some(nsp(&d, "up.nsp", &[update_nca(BASE_ID)]));
+        extract(&Job { update, ..job(&d, &base_nca(&base_romfs())) }, &mut keys()).unwrap();
+        assert_eq!(read(&d, "exefs/main"), b"NEWCODE!");
+        assert_eq!(read(&d, "romfs/a.bin"), b"BBBB");
+        assert_eq!(read(&d, "romfs/sub/b.txt"), b"hello world");
+    }
+
+    #[test]
+    fn update_for_other_game_is_error() {
+        let d = dir("other");
+        let update = Some(nsp(&d, "up.nsp", &[update_nca(BASE_ID + 0x10000)]));
+        assert!(error(&Job { update, ..job(&d, &base_nca(&base_romfs())) }).contains("outro jogo"));
+        assert!(!d.join("out").exists());
+    }
+
+    #[test]
+    fn update_without_romfs_keeps_base() {
+        let d = dir("exefs-only");
+        let nca = build_nca(PROGRAM, BASE_ID, vec![exefs_sec(b"NEWCODE!")]);
+        let update = Some(nsp(&d, "up.nsp", &[nca]));
+        extract(&Job { update, ..job(&d, &base_nca(&base_romfs())) }, &mut keys()).unwrap();
+        assert_eq!(read(&d, "exefs/main"), b"NEWCODE!");
+        assert_eq!(read(&d, "romfs/a.bin"), b"AAAA");
+    }
+
+    #[test]
+    fn base_skips_patch_nca() {
+        let d = dir("both");
+        let both = nsp(&d, "both.nsp", &[update_nca(BASE_ID), base_nca(&base_romfs())]);
+        extract(&Job { rom: both, ..job(&d, b"") }, &mut keys()).unwrap();
+        assert_eq!(read(&d, "romfs/a.bin"), b"AAAA");
+        assert_eq!(read(&d, "exefs/main"), b"MAINCODE");
+    }
+
+    #[test]
+    fn dlc_goes_to_own_folder() {
+        let d = dir("dlc");
+        let pack = [dlc_nca(BASE_ID + 0x1001, "one.bin"), dlc_nca(BASE_ID + 0x1002, "two.bin")];
+        let dlcs = vec![nsp(&d, "dlc.nsp", &pack)];
+        let st = extract(&Job { dlcs, ..job(&d, &base_nca(&base_romfs())) }, &mut keys()).unwrap();
+        assert_eq!(read(&d, "dlc/0100000000002001/romfs/one.bin"), b"AAAA");
+        assert_eq!(read(&d, "dlc/0100000000002002/romfs/two.bin"), b"AAAA");
+        assert_eq!(read(&d, "romfs/sub/b.txt"), b"hello world");
+        assert!(st.overwritten.is_empty());
+    }
+
+    #[test]
+    fn merged_dlc_last_wins_and_reports() {
+        let d = dir("merge");
+        let dlcs = vec![nsp(&d, "dlc.nsp", &[dlc_nca(BASE_ID + 0x1001, "one.bin")])];
+        let job = Job { dlcs, merge_dlc: true, ..job(&d, &base_nca(&base_romfs())) };
+        let st = extract(&job, &mut keys()).unwrap();
+        assert_eq!(read(&d, "romfs/a.bin"), b"AAAA");
+        assert_eq!(read(&d, "romfs/one.bin"), b"AAAA");
+        assert_eq!(read(&d, "romfs/sub/b.txt"), b"HELLO WORLD");
+        assert_eq!(st.overwritten, [d.join("out").join("romfs").join("sub").join("b.txt")]);
+        assert!(!d.join("out/dlc").exists());
+    }
+
+    #[test]
+    fn dlc_without_public_data_is_error() {
+        let d = dir("not-dlc");
+        let dlcs = vec![nsp(&d, "up.nsp", &[update_nca(BASE_ID)])];
+        assert!(error(&Job { dlcs, ..job(&d, &base_nca(&base_romfs())) }).contains("up.nsp"));
+        assert!(!d.join("out").exists());
+    }
+
+    #[test]
+    fn existing_output_is_error() {
+        for sub in ["romfs", "exefs", "dlc"] {
+            let d = dir(&format!("existing-{sub}"));
+            let mine = d.join("out").join(sub).join("mine.txt");
+            fs::create_dir_all(mine.parent().unwrap()).unwrap();
+            fs::write(&mine, "keep").unwrap();
+            assert!(error(&job(&d, &base_nca(&base_romfs()))).contains("já existe"));
+            assert_eq!(fs::read(&mine).unwrap(), b"keep");
+            assert_eq!(fs::read_dir(d.join("out")).unwrap().count(), 1);
+        }
     }
 
     #[test]

@@ -1,5 +1,5 @@
 use ersa_core::{container, extract, io::Storage, io::SubFile, keys::Keys};
-use std::{path::Path, process::ExitCode, time::Instant};
+use std::{process::ExitCode, time::Instant};
 
 const USAGE: &str = "uso:\n  ersa-cli list <arquivo.nsp|xci>\n  ersa-cli keys <prod.keys> [title.keys]\n  \
                      ersa-cli extract <rom.nsp|xci> <saida> <prod.keys> [title.keys]";
@@ -43,7 +43,8 @@ fn load_keys(prod: &str, title: Option<&str>) -> std::io::Result<Keys> {
 fn run_extract(rom: &str, out: &str, prod: &str, title: Option<&str>) -> std::io::Result<()> {
     let mut k = load_keys(prod, title)?;
     let t = Instant::now();
-    let st = extract::extract_base(Path::new(rom), Path::new(out), &mut k)?;
+    let job = extract::Job { rom: rom.into(), update: None, dlcs: vec![], out: out.into(), merge_dlc: false };
+    let st = extract::extract(&job, &mut k)?;
     let secs = t.elapsed().as_secs_f64();
     let mb = st.bytes as f64 / 1048576.0;
     println!("{} arquivos, {mb:.1} MiB em {secs:.1}s ({:.0} MiB/s)", st.files, mb / secs.max(0.001));
