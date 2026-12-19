@@ -120,7 +120,9 @@ fun ExtractorScreen(ui: Ui, actions: Actions) {
                     enabled = canExtract(ui.hasProd, s, ui.state),
                 ) { Text(stringResource(R.string.extract)) }
             } else {
-                OutlinedButton(actions.cancel, Modifier.fillMaxWidth().testTag("cancel")) {
+                OutlinedButton(
+                    actions.cancel, Modifier.fillMaxWidth().testTag("cancel"), enabled = ui.state != State.Cancelling,
+                ) {
                     Text(stringResource(R.string.cancel))
                 }
             }
@@ -176,6 +178,7 @@ private fun Status(state: State) {
         State.Idle -> return
         State.Checking -> R.string.checking
         is State.Running -> R.string.extracting
+        State.Cancelling -> R.string.cancelling
         is State.Done -> R.string.done
         State.Cancelled -> R.string.cancelled
         is State.Failed -> R.string.failed
@@ -187,7 +190,7 @@ private fun Status(state: State) {
         style = MaterialTheme.typography.titleMedium,
     )
     when (state) {
-        State.Checking -> LinearProgressIndicator(Modifier.fillMaxWidth())
+        State.Checking, State.Cancelling -> LinearProgressIndicator(Modifier.fillMaxWidth())
         is State.Running -> {
             LinearProgressIndicator({ percent(state) / 100f }, Modifier.fillMaxWidth())
             Text(context.progressText(state))

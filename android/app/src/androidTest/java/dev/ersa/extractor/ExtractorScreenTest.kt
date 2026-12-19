@@ -84,6 +84,12 @@ class ExtractorScreenTest {
     }
 
     @Test
+    fun cancellingCannotBeCancelledAgain() {
+        show(state = State.Cancelling)
+        compose.onNodeWithTag("cancel").performScrollTo().assertIsNotEnabled()
+    }
+
+    @Test
     fun doneShowsWarnings() {
         val summary = Summary(6, 2_000_000, true, arrayOf("romfs/sub/b.txt"))
         show(state = State.Done(summary, 2000))

@@ -99,8 +99,12 @@ pub fn extract(job: &Job, keys: &mut Keys, progress: &mut dyn FnMut(u64, u64) ->
 
     let partial = job.out.join(PARTIAL);
     if partial.exists() {
-        // Left by a run that was killed; also frees the space it was using.
-        fs::remove_dir_all(&partial)?;
+        // Left by a run that was killed; also frees the space it was using. Deleting thousands of
+        // files can take minutes on a phone, so it can be cancelled too.
+        remove_tree(&partial, &mut || match progress(0, total) {
+            true => Ok(()),
+            false => Err(cancelled()),
+        })?;
     }
     fs::create_dir_all(&job.out)?;
     if let Some(free_space) = job.free_space {
@@ -211,9 +215,26 @@ impl Writer<'_> {
     fn report(&mut self) -> io::Result<()> {
         match (self.progress)(self.stats.bytes, self.total) {
             true => Ok(()),
-            false => Err(io::Error::new(io::ErrorKind::Interrupted, "cancelado")),
+            false => Err(cancelled()),
         }
     }
+}
+
+fn cancelled() -> io::Error {
+    io::Error::new(io::ErrorKind::Interrupted, "cancelado")
+}
+
+/// `fs::remove_dir_all` that calls `check` before each entry.
+fn remove_tree(dir: &Path, check: &mut dyn FnMut() -> io::Result<()>) -> io::Result<()> {
+    for entry in fs::read_dir(dir)? {
+        check()?;
+        let entry = entry?;
+        match entry.file_type()?.is_dir() {
+            true => remove_tree(&entry.path(), check)?,
+            false => fs::remove_file(entry.path())?,
+        }
+    }
+    fs::remove_dir(dir)
 }
 
 /// Prefixes an error with the input file it came from.
@@ -703,6 +724,25 @@ mod tests {
     }
 
     #[test]
+    fn removing_a_leftover_can_be_cancelled() {
+        let d = dir("leftover-cancel");
+        let job = job_with_mine(&d, &base_romfs());
+        let old = d.join("out").join(PARTIAL).join("romfs/sub");
+        fs::create_dir_all(&old).unwrap();
+        (0..10).for_each(|i| fs::write(old.join(i.to_string()), "x").unwrap());
+        let mut calls = 0;
+        let e = extract(&job, &mut keys(), &mut |_, _| {
+            calls += 1;
+            calls < 5 // two folders, then files
+        });
+        assert!(is_cancelled(&e.unwrap_err()));
+        let left = fs::read_dir(&old).unwrap().count();
+        assert!((1..10).contains(&left), "{left}");
+        extract(&job, &mut keys(), &mut |_, _| true).unwrap();
+        assert_eq!(names_in_out(&d), ["exefs", "mine.txt", "romfs"]);
+    }
+
+    #[test]
     fn output_created_meanwhile_is_untouched() {
         let d = dir("meanwhile");
         let theirs = d.join("out/romfs/theirs.txt");
@@ -747,5 +787,16 @@ mod tests {
         nsp(&assets, "update.bin", &[update_nca(BASE_ID)]);
         nsp(&assets, "dlc.bin", &[dlc_nca(BASE_ID + 0x1001, "one.bin")]);
         fs::write(assets.join("keys.txt"), prod_keys()).unwrap();
+    }
+
+    /// Many small files plus big ones, for timing: set ERSA_BIG to the file to write and run
+    /// `cargo test --release -p ersa-core big_rom -- --ignored`
+    #[test]
+    #[ignore = "writes hundreds of MB"]
+    fn write_big_rom() {
+        let path = PathBuf::from(std::env::var_os("ERSA_BIG").expect("ERSA_BIG"));
+        let sizes: Vec<usize> = std::iter::repeat_n(5000, 40_000).chain([250 << 20; 2]).collect();
+        let nca = base_nca(&romfs::tests::build_flat(&sizes));
+        fs::write(path, build_pfs(b"PFS0", 0x18, &[("0.nca", &nca)])).unwrap();
     }
 }

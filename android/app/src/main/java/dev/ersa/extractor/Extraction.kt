@@ -26,6 +26,11 @@ sealed interface State {
         override val active get() = true
     }
 
+    /** Asked to stop; deleting what was written can take a while. */
+    data object Cancelling : State {
+        override val active get() = true
+    }
+
     data class Done(val summary: Summary, val millis: Long) : State
 
     data object Cancelled : State
@@ -55,13 +60,17 @@ object Extraction {
         return true
     }
 
+    /** Progress is dropped once cancelling. */
     @Synchronized
     internal fun publish(new: State) {
-        if (state.value.active) mutableState.value = new
+        if (state.value.active && !(cancelRequested && new.active)) mutableState.value = new
     }
 
+    @Synchronized
     fun cancel() {
+        if (!state.value.active) return
         cancelRequested = true
+        mutableState.value = State.Cancelling
         Native.cancel()
     }
 }

@@ -6,6 +6,7 @@
     <string name="checking">Verificando arquivos…</string>
     <string name="extracting">Extraindo</string>
     <string name="done">Extração concluída</string>
+    <string name="cancelling">Cancelando e limpando a saída…</string>
     <string name="cancelled">Extração cancelada</string>
     <string name="failed">A extração falhou</string>
     <string name="cancel">Cancelar</string>

@@ -11,12 +11,16 @@
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
 
+    <!-- requestRawExternalStorageAccess (Android 12+) keeps the media database out of every file
+         operation: about 10 times faster to create, and renaming a folder becomes instant. -->
     <application
         android:allowBackup="false"
         android:dataExtractionRules="@xml/data_extraction_rules"
         android:icon="@mipmap/ic_launcher"
         android:label="@string/app_name"
+        android:requestRawExternalStorageAccess="true"
         android:supportsRtl="true"
+        tools:targetApi="31"
         android:theme="@android:style/Theme.Material.Light.NoActionBar">
 
         <activity

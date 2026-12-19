@@ -131,4 +131,23 @@ pub(crate) mod tests {
         h.extend(b"hello world");
         h
     }
+
+    /// Files f00000.bin, f00001.bin... of these sizes, each filled with its index.
+    pub fn build_flat(sizes: &[usize]) -> Vec<u8> {
+        let mut dirs = Vec::new();
+        put(&mut dirs, &[0, NONE, NONE, 0, NONE, 0], "");
+        let (mut files, mut data) = (Vec::new(), Vec::new());
+        for (i, &size) in sizes.iter().enumerate() {
+            let next = if i + 1 < sizes.len() { (i as u32 + 1) * 0x2C } else { NONE };
+            put(&mut files, &[0, next, data.len() as u32, 0, size as u32, 0, NONE, 10], &format!("f{i:05}.bin"));
+            data.resize(data.len() + size, i as u8);
+        }
+        let start = 0x50 + dirs.len() + files.len();
+        let fields = [0x50, 0x50, 0, 0x50, dirs.len(), 0, 0, 0x50 + dirs.len(), files.len(), start];
+        let mut h: Vec<u8> = fields.iter().flat_map(|&f| (f as u64).to_le_bytes()).collect();
+        h.extend(dirs);
+        h.extend(files);
+        h.extend(data);
+        h
+    }
 }

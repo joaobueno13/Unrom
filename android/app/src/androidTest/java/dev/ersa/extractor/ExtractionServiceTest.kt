@@ -57,6 +57,7 @@ class ExtractionServiceTest {
         val many = List(300) { input("dlc.bin") }
         ExtractionService.start(context, request(many, merge = true))
         Extraction.cancel()
+        assertEquals(State.Cancelling, Extraction.state.value)
         assertEquals(State.Cancelled, finish())
         assertFalse(File(out, "romfs").exists())
     }

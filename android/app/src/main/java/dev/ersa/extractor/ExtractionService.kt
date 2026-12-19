@@ -43,7 +43,7 @@ class ExtractionService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (intent?.action == ACTION_CANCEL) {
             Extraction.cancel()
-            if (!Extraction.state.value.active) stopSelf()
+            if (Extraction.state.value.active) show(State.Cancelling) else stopSelf()
             return START_NOT_STICKY
         }
         getSystemService(NotificationManager::class.java).createNotificationChannel(
@@ -135,7 +135,10 @@ class ExtractionService : Service() {
         while (isActive) {
             delay(500)
             // Repeated because a cancel that lands just before the native call starts is reset by it.
-            if (Extraction.cancelRequested) Native.cancel()
+            if (Extraction.cancelRequested) {
+                Native.cancel()
+                continue
+            }
             val (done, total) = Native.progress()
             if (total == 0L || !Extraction.state.value.active) continue
             val state = State.Running(done, total, speed.sample(SystemClock.elapsedRealtime(), done))
@@ -166,9 +169,10 @@ class ExtractionService : Service() {
             is State.Done -> builder.setContentTitle(getString(R.string.done))
             State.Cancelled -> builder.setContentTitle(getString(R.string.cancelled))
             is State.Failed -> builder.setContentTitle(getString(R.string.failed)).setContentText(state.message)
+            State.Cancelling -> builder.setContentTitle(getString(R.string.cancelling)).setProgress(0, 0, true)
             State.Idle, State.Checking -> builder.setContentTitle(getString(R.string.checking)).setProgress(0, 0, true)
         }
-        if (state.active) {
+        if (state.active && state != State.Cancelling) {
             val cancel = Intent(this, ExtractionService::class.java).setAction(ACTION_CANCEL)
             builder.addAction(
                 0,

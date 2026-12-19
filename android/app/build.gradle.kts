@@ -19,6 +19,11 @@ android {
         versionName = "0.1.0"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
+    buildTypes {
+        // Must match buildRust below: libraries of any other ABI would let the app install and then crash.
+        debug { ndk { abiFilters += listOf("arm64-v8a", "x86_64") } }
+        release { ndk { abiFilters += "arm64-v8a" } }
+    }
     buildFeatures.compose = true
 }
 
