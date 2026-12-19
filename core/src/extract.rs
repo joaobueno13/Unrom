@@ -5,10 +5,11 @@ use crate::io::{Storage, SubFile, bad, safe_name, u32le};
 use crate::keys::Keys;
 use crate::nca::{FS_PFS0, FS_ROMFS, Nca, PROGRAM, PUBLIC_DATA, Section};
 use crate::pfs::{Entry, read_pfs0};
+use crate::pump::pump;
 use crate::romfs::RomFs;
 use std::{
-    fs::{self, File},
-    io::{self, Write},
+    fs::{self, File, OpenOptions},
+    io,
     path::{Path, PathBuf},
 };
 
@@ -126,7 +127,7 @@ pub fn extract(job: &Job, keys: &mut Keys, progress: &mut dyn FnMut(u64, u64) ->
     }
 
     let stats = Stats { bundled_update: has_update && job.update.is_none(), ..Stats::default() };
-    let mut w = Writer { root: partial.clone(), buf: vec![0; BUF], total, progress, stats };
+    let mut w = Writer { root: partial.clone(), bufs: [vec![0; BUF], vec![0; BUF]], total, progress, stats };
     let written = write_all(&mut w, &game, &dlcs, job.merge_dlc).and_then(|()| publish(&partial, &job.out));
     if let Err(e) = written {
         return Err(match fs::remove_dir_all(&partial) {
@@ -214,7 +215,8 @@ fn publish(partial: &Path, out: &Path) -> io::Result<()> {
 /// Writes files under `root`, counting them and reporting progress. Paths are relative to `root`.
 pub(crate) struct Writer<'a> {
     root: PathBuf,
-    buf: Vec<u8>,
+    /// Two chunks, so that one can be written while the next is read.
+    bufs: [Vec<u8>; 2],
     total: u64,
     progress: &'a mut dyn FnMut(u64, u64) -> bool,
     stats: Stats,
@@ -228,18 +230,24 @@ impl Writer<'_> {
     pub fn copy<S: Storage>(&mut self, src: &S, start: u64, len: u64, path: &Path) -> io::Result<()> {
         let file = self.root.join(path);
         let name = path.display().to_string();
-        if file.exists() {
-            self.stats.overwritten.push(path.into());
-        }
-        let mut out = in_file(&name, File::create(&file))?;
-        let mut done = 0;
-        while done < len {
-            let n = (len - done).min(BUF as u64) as usize;
-            let part = &mut self.buf[..n];
-            in_file(&name, src.read_at(start + done, part).and_then(|()| out.write_all(part)))?;
-            done += n as u64;
-            self.stats.bytes += n as u64;
-            self.report()?;
+        // One call that also tells if the file was already there; a stat first would be one more
+        // round trip per file on storage that goes through a daemon.
+        let created = match OpenOptions::new().write(true).create_new(true).open(&file) {
+            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {
+                self.stats.overwritten.push(path.into());
+                File::create(&file)
+            }
+            created => created,
+        };
+        let mut out = in_file(&name, created)?;
+        let Self { bufs, stats, progress, total, .. } = self;
+        let step = &mut |n: u64| {
+            stats.bytes += n;
+            report(progress, stats.bytes, *total)
+        };
+        match pump(src, start, len, &mut out, bufs, step) {
+            Err(e) if is_cancelled(&e) => return Err(e),
+            copied => in_file(&name, copied)?,
         }
         in_file(&name, close(out))?;
         self.stats.files += 1;
@@ -247,10 +255,14 @@ impl Writer<'_> {
     }
 
     fn report(&mut self) -> io::Result<()> {
-        match (self.progress)(self.stats.bytes, self.total) {
-            true => Ok(()),
-            false => Err(cancelled()),
-        }
+        report(self.progress, self.stats.bytes, self.total)
+    }
+}
+
+fn report(progress: &mut dyn FnMut(u64, u64) -> bool, done: u64, total: u64) -> io::Result<()> {
+    match progress(done, total) {
+        true => Ok(()),
+        false => Err(cancelled()),
     }
 }
 
@@ -753,6 +765,28 @@ mod tests {
     }
 
     #[test]
+    fn files_larger_than_a_chunk_are_copied_whole() {
+        let d = dir("big-file");
+        let sizes = [BUF * 2 + 12_345, 1, BUF, 0];
+        let st = extract(&job(&d, &base_nca(&romfs::tests::build_flat(&sizes))), &mut keys(), &mut |_, _| true).unwrap();
+        assert_eq!(st.files, sizes.len() as u64 + 2); // plus the two ExeFS files
+        for (i, &size) in sizes.iter().enumerate() {
+            let got = read(&d, &format!("romfs/f{i:05}.bin"));
+            assert!(got.len() == size && got.iter().all(|&b| b == i as u8), "f{i:05}.bin: {} bytes", got.len());
+        }
+    }
+
+    #[test]
+    fn cancel_inside_a_big_file_leaves_nothing() {
+        let d = dir("cancel-big");
+        let job = job_with_mine(&d, &romfs::tests::build_flat(&[BUF * 3]));
+        let e = extract(&job, &mut keys(), &mut |done, _| done < BUF as u64).unwrap_err();
+        assert!(is_cancelled(&e), "{e}");
+        assert_eq!(e.to_string(), "cancelado"); // no file name: it is not a failure of that file
+        assert_eq!(names_in_out(&d), ["mine.txt"]);
+    }
+
+    #[test]
     fn not_enough_space_writes_nothing() {
         let d = dir("space");
         let with = |free_space| Job { free_space: Some(free_space), ..job_with_mine(&d, &base_romfs()) };
@@ -898,7 +932,10 @@ mod tests {
     #[ignore = "writes hundreds of MB"]
     fn write_big_rom() {
         let path = PathBuf::from(std::env::var_os("ERSA_BIG").expect("ERSA_BIG"));
-        let sizes: Vec<usize> = std::iter::repeat_n(5000, 40_000).chain([250 << 20; 2]).collect();
+        let count = |name: &str, default: usize| std::env::var(name).map_or(default, |v| v.parse().expect(name));
+        let sizes: Vec<usize> = std::iter::repeat_n(5000, count("ERSA_BIG_SMALL", 40_000))
+            .chain(std::iter::repeat_n(250 << 20, count("ERSA_BIG_LARGE", 2)))
+            .collect();
         let nca = base_nca(&romfs::tests::build_flat(&sizes));
         fs::write(path, build_pfs(b"PFS0", 0x18, &[("0.nca", &nca)])).unwrap();
     }
