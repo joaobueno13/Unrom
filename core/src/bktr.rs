@@ -46,14 +46,16 @@ impl Patched {
             .collect();
         check_order(relocs.iter().map(|r| r.virt), total)?;
 
-        let (entries, _) = read_table(&patch, &info[0x20..], 0x10)?;
+        let (entries, subs_end) = read_table(&patch, &info[0x20..], 0x10)?;
         let subs: Arc<[Subsection]> = entries
             .as_chunks::<0x10>().0
             .iter()
             .map(|e| Subsection { offset: u64le(e, 0), ctr: u32le(e, 0xC) })
             .collect();
-        // The tables come right after the data and are not covered by the subsection counters.
-        let subs_end = u64le(info, 0);
+        // They cover everything before their own table, so the indirect table may be included.
+        if subs_end != u64le(info, 0x20) {
+            return bad("BKTR: tabela de criptografia não cobre a seção");
+        }
         check_order(subs.iter().map(|s| s.offset), subs_end)?;
 
         Ok(Self { patch, base, relocs, relocs_end: total, subs, subs_end, start: 0, len: total })
@@ -274,7 +276,7 @@ pub(crate) mod tests {
     fn malformed_tables_are_errors() {
         let (rt, st) = (0x80, 0x80 + 0x4000 * 3);
         let max = u32::MAX.to_le_bytes();
-        let cases: [(&str, usize, &[u8]); 11] = [
+        let cases: [(&str, usize, &[u8]); 12] = [
             ("reloc: no buckets", rt + 4, &[0; 4]),
             ("reloc: too many buckets", rt + 4, &max),
             ("reloc: empty bucket", rt + 0x4004, &[0; 4]),
@@ -285,7 +287,8 @@ pub(crate) mod tests {
             ("sub: no buckets", st + 4, &[0; 4]),
             ("sub: too many entries", st + 0x4004, &max),
             ("sub: out of order", st + 0x4010 + 0x10, &[0x50]),
-            ("sub: entry past end", st + 0x8010 + 0x10, &[0x90]),
+            ("sub: entry past end", st + 0x8010 + 0x10, &[0x90, 0xC0]),
+            ("sub: end is not the table", st + 8, &[0x81]),
         ];
         for (what, at, bytes) in cases {
             let mut img = sample();
@@ -297,6 +300,24 @@ pub(crate) mod tests {
             img.info[at] = b'X';
             assert!(open(&img).is_err(), "magic at {at:#x}");
         }
+    }
+
+    #[test]
+    fn subsections_may_cover_the_indirect_table() {
+        let relocs: &[&[Reloc]] = &[&[(0, 0x20, 0), (0x30, 0, 1)]];
+        let img = image(&patch_bytes(), relocs, &[&[(0, 7), (0x80, GENERATION as u32)]], 0x40);
+        assert_eq!(open(&img).unwrap().read_vec(0x30, 0x10).unwrap(), patch_bytes()[..0x10]);
+
+        let unchanged = image(&[], &[&[(0, 0x20, 0)]], &[&[(0, 7)]], 0x40);
+        assert_eq!(open(&unchanged).unwrap().read_vec(0, 0x40).unwrap(), base_bytes()[0x20..0x60]);
+    }
+
+    #[test]
+    fn huge_romfs_table_is_error_not_abort() {
+        let mut romfs = vec![0; 0x50];
+        romfs[0x20..0x28].copy_from_slice(&(1u64 << 59).to_le_bytes());
+        let img = image(&romfs, &[&[(0, 0, 1)]], &[&[(0, 7)]], 1 << 60);
+        assert!(crate::romfs::RomFs::open(open(&img).unwrap()).is_err());
     }
 
     #[test]

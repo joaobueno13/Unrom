@@ -1,10 +1,11 @@
 //! Orchestrates extraction of a game's ExeFS and RomFS.
+use crate::bktr::Patched;
 use crate::container;
 use crate::io::{Storage, SubFile, bad, copy_out, safe_name, u32le};
 use crate::keys::Keys;
 use crate::nca::{FS_PFS0, FS_ROMFS, Nca, PROGRAM, PUBLIC_DATA, Section};
-use crate::pfs::read_pfs0;
-use crate::romfs;
+use crate::pfs::{Entry, read_pfs0};
+use crate::romfs::RomFs;
 use std::{
     fs, io,
     path::{Path, PathBuf},
@@ -40,57 +41,48 @@ pub fn extract(job: &Job, keys: &mut Keys) -> io::Result<Stats> {
     }
 
     let base = in_file(&job.rom, base_program(open_ncas(&job.rom, keys)?))?;
-    let update = match &job.update {
-        Some(p) => Some(in_file(p, update_program(open_ncas(p, keys)?, base.program_id))?),
-        None => None,
-    };
-    let mut exefs = None;
-    let mut romfs = None;
-    let mut patched = None;
-    if let Some(u) = &update {
-        exefs = u.section(FS_PFS0)?;
-        patched = u.patched_romfs(&base)?;
-        if patched.is_none() {
-            romfs = u.section(FS_ROMFS)?;
-        }
+    let base_romfs = in_file(&job.rom, base.section(FS_ROMFS))?;
+    let mut game = Game::default();
+    if let Some(p) = &job.update {
+        let ncas = open_ncas(p, keys)?;
+        game = in_file(p, open_update(ncas, &base, base_romfs.is_some()))?;
     }
     // Whatever the update does not bring comes from the base.
-    if exefs.is_none() {
-        exefs = base.section(FS_PFS0)?;
+    if game.exefs.is_none() {
+        game.exefs = in_file(&job.rom, open_exefs(&base))?;
     }
-    if romfs.is_none() && patched.is_none() {
-        romfs = base.section(FS_ROMFS)?;
+    if game.romfs.is_none() && game.patched.is_none() {
+        game.romfs = in_file(&job.rom, base_romfs.map(RomFs::open).transpose())?;
     }
     let mut dlcs = Vec::new();
     for p in &job.dlcs {
-        dlcs.extend(in_file(p, dlc_romfs(open_ncas(p, keys)?))?);
+        dlcs.extend(in_file(p, open_dlcs(open_ncas(p, keys)?, base.program_id))?);
     }
 
     let mut buf = vec![0u8; BUF];
     let mut st = Stats::default();
     let romfs_dir = job.out.join("romfs");
-    if let Some(exefs) = exefs {
-        let files = read_pfs0(&exefs)?;
+    if let Some(files) = game.exefs {
         let dir = job.out.join("exefs");
         fs::create_dir_all(&dir)?;
         for f in files {
-            copy_out(&f.data, 0, f.data.len(), &dir.join(safe_name(&f.name)?), &mut buf)?;
+            copy_out(&f.data, 0, f.data.len(), &dir.join(&f.name), &mut buf)?;
             st.files += 1;
             st.bytes += f.data.len();
         }
     }
-    if let Some(r) = patched {
-        romfs::extract(&r, &romfs_dir, &mut buf, &mut st)?;
+    if let Some(r) = game.patched {
+        r.extract(&romfs_dir, &mut buf, &mut st)?;
     }
-    if let Some(r) = romfs {
-        romfs::extract(&r, &romfs_dir, &mut buf, &mut st)?;
+    if let Some(r) = game.romfs {
+        r.extract(&romfs_dir, &mut buf, &mut st)?;
     }
     for (id, r) in dlcs {
         let dir = match job.merge_dlc {
             true => romfs_dir.clone(),
             false => job.out.join("dlc").join(format!("{id:016x}")).join("romfs"),
         };
-        romfs::extract(&r, &dir, &mut buf, &mut st)?;
+        r.extract(&dir, &mut buf, &mut st)?;
     }
     Ok(st)
 }
@@ -122,18 +114,53 @@ fn base_program(ncas: Vec<Nca>) -> io::Result<Nca> {
     }
 }
 
-fn update_program(ncas: Vec<Nca>, id: u64) -> io::Result<Nca> {
-    let programs = ncas.into_iter().filter(|n| n.content_type == PROGRAM && n.program_id == id);
-    match programs.max_by_key(Nca::is_patch) {
-        Some(n) => Ok(n),
-        None => bad(format!("update é de outro jogo (esperado {id:016x})")),
-    }
+/// What to write for the game itself; at most one of `romfs` and `patched` is set.
+#[derive(Default)]
+struct Game {
+    exefs: Option<Vec<Entry<Section>>>,
+    romfs: Option<RomFs<Section>>,
+    patched: Option<RomFs<Patched>>,
 }
 
-fn dlc_romfs(ncas: Vec<Nca>) -> io::Result<Vec<(u64, Section)>> {
+fn open_exefs(nca: &Nca) -> io::Result<Option<Vec<Entry<Section>>>> {
+    let Some(s) = nca.section(FS_PFS0)? else {
+        return Ok(None);
+    };
+    let files = read_pfs0(&s)?;
+    for f in &files {
+        safe_name(&f.name)?;
+    }
+    Ok(Some(files))
+}
+
+fn open_update(ncas: Vec<Nca>, base: &Nca, base_has_romfs: bool) -> io::Result<Game> {
+    let id = base.program_id;
+    let programs = ncas.into_iter().filter(|n| n.content_type == PROGRAM && n.program_id == id);
+    let Some(u) = programs.max_by_key(Nca::is_patch) else {
+        return bad(format!("update é de outro jogo (esperado {id:016x})"));
+    };
+    let patched = u.patched_romfs(base)?.map(RomFs::open).transpose()?;
+    let romfs = match patched {
+        Some(_) => None,
+        None => u.section(FS_ROMFS)?.map(RomFs::open).transpose()?,
+    };
+    // An update patches the base's RomFS; a full one means the base was passed again.
+    if romfs.is_some() && base_has_romfs {
+        return bad("não é um update (parece a ROM base)");
+    }
+    Ok(Game { exefs: open_exefs(&u)?, romfs, patched })
+}
+
+fn open_dlcs(ncas: Vec<Nca>, base_id: u64) -> io::Result<Vec<(u64, RomFs<Section>)>> {
     let mut out = Vec::new();
     for n in ncas.iter().filter(|n| n.content_type == PUBLIC_DATA) {
-        out.extend(n.section(FS_ROMFS)?.map(|s| (n.program_id, s)));
+        // DLC ids are the game's id + 0x1000 + DLC number.
+        if n.program_id.wrapping_sub(0x1000) & !0xFFF != base_id & !0xFFF {
+            return bad(format!("DLC {:016x} é de outro jogo", n.program_id));
+        }
+        if let Some(s) = n.section(FS_ROMFS)? {
+            out.push((n.program_id, RomFs::open(s)?));
+        }
     }
     if out.is_empty() {
         return bad("nenhuma DLC encontrada");
@@ -156,7 +183,7 @@ fn common_ticket(t: &SubFile) -> io::Result<Option<([u8; 16], [u8; 16])>> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::bktr;
+    use crate::{bktr, romfs};
     use crate::crypto::{ctr_apply, ecb_enc, xts_enc};
     use crate::pfs::tests::{build as build_pfs, temp};
 
@@ -339,6 +366,7 @@ mod tests {
     fn rejects_path_traversal() {
         let d = dir("traversal");
         assert!(error(&job(&d, &base_nca(&romfs::tests::build("a.bin", "..")))).contains("nome de arquivo"));
+        assert!(!d.join("out").exists());
     }
 
     #[test]
@@ -408,6 +436,40 @@ mod tests {
         let d = dir("not-dlc");
         let dlcs = vec![nsp(&d, "up.nsp", &[update_nca(BASE_ID)])];
         assert!(error(&Job { dlcs, ..job(&d, &base_nca(&base_romfs())) }).contains("up.nsp"));
+        assert!(!d.join("out").exists());
+    }
+
+    #[test]
+    fn base_passed_as_update_is_error() {
+        let d = dir("base-as-update");
+        let update = Some(nsp(&d, "up.nsp", &[base_nca(&base_romfs())]));
+        let e = error(&Job { update, ..job(&d, &base_nca(&base_romfs())) });
+        assert!(e.contains("up.nsp") && e.contains("não é um update"), "{e}");
+    }
+
+    #[test]
+    fn unreadable_inputs_are_named_and_write_nothing() {
+        let d = dir("garbage");
+        let garbage = || romfs_sec(&[0xFF; 0x100]);
+        let dlcs = vec![nsp(&d, "dlc.nsp", &[build_nca(PUBLIC_DATA, BASE_ID + 0x1001, vec![garbage()])])];
+        let e = error(&Job { dlcs, ..job(&d, &base_nca(&base_romfs())) });
+        assert!(e.contains("dlc.nsp"), "{e}");
+
+        let mut packed = garbage();
+        packed.extra.push((0x180, vec![1]));
+        let nca = build_nca(PROGRAM, BASE_ID, vec![exefs_sec(b"NEWCODE!"), packed]);
+        let update = Some(nsp(&d, "up.nsp", &[nca]));
+        let e = error(&Job { update, ..job(&d, &base_nca(&base_romfs())) });
+        assert!(e.contains("up.nsp") && e.contains("comprimida"), "{e}");
+        assert!(!d.join("out").exists());
+    }
+
+    #[test]
+    fn dlc_for_other_game_is_error() {
+        let d = dir("other-dlc");
+        let dlcs = vec![nsp(&d, "dlc.nsp", &[dlc_nca(0x0100_7777_0000_1001, "one.bin")])];
+        let e = error(&Job { dlcs, merge_dlc: true, ..job(&d, &base_nca(&base_romfs())) });
+        assert!(e.contains("dlc.nsp") && e.contains("outro jogo"), "{e}");
         assert!(!d.join("out").exists());
     }
 

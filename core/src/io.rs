@@ -28,7 +28,10 @@ pub trait Storage: Clone {
     fn slice(&self, offset: u64, len: u64) -> io::Result<Self>;
 
     fn read_vec(&self, pos: u64, n: usize) -> io::Result<Vec<u8>> {
-        let mut v = vec![0; n];
+        // `n` may come from a malformed file: fail instead of aborting on a huge allocation.
+        let mut v = Vec::new();
+        v.try_reserve_exact(n)?;
+        v.resize(n, 0);
         self.read_at(pos, &mut v)?;
         Ok(v)
     }
