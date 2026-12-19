@@ -56,9 +56,10 @@ fn run_extract(a: ExtractArgs) -> std::io::Result<()> {
         dlcs: a.dlcs.iter().map(|p| Input::open(p)).collect::<Result<_, _>>()?,
         out: a.out,
         merge_dlc: a.merge_dlc,
+        free_space: None,
     };
     let t = Instant::now();
-    let st = extract::extract(&job, &mut k)?;
+    let st = extract::extract(&job, &mut k, &mut |_, _| true)?;
     if st.bundled_update {
         eprintln!("aviso: a ROM já traz um update; para aplicá-lo, passe o mesmo arquivo em --update");
     }

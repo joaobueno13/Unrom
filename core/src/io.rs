@@ -1,4 +1,4 @@
-use std::{fs::File, io, io::Write, path::Path, sync::Arc};
+use std::{fs::File, io, path::Path, sync::Arc};
 
 pub fn bad<T>(msg: impl Into<String>) -> io::Result<T> {
     Err(io::Error::new(io::ErrorKind::InvalidData, msg.into()))
@@ -79,20 +79,6 @@ pub fn safe_name(name: &str) -> io::Result<&str> {
         return bad(format!("nome de arquivo inválido: {name:?}"));
     }
     Ok(name)
-}
-
-/// Streams `src[start..start+len]` into a new file at `path`, `buf.len()` bytes at a time.
-pub fn copy_out<S: Storage>(src: &S, start: u64, len: u64, path: &Path, buf: &mut [u8]) -> io::Result<()> {
-    check_window(start, len, src.len())?;
-    let mut out = File::create(path)?;
-    let mut done = 0;
-    while done < len {
-        let n = (len - done).min(buf.len() as u64) as usize;
-        src.read_at(start + done, &mut buf[..n])?;
-        out.write_all(&buf[..n])?;
-        done += n as u64;
-    }
-    Ok(())
 }
 
 #[cfg(unix)]

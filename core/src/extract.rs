@@ -1,13 +1,14 @@
 //! Orchestrates extraction of a game's ExeFS and RomFS.
 use crate::bktr::Patched;
 use crate::container;
-use crate::io::{Storage, SubFile, bad, copy_out, safe_name, u32le};
+use crate::io::{Storage, SubFile, bad, safe_name, u32le};
 use crate::keys::Keys;
 use crate::nca::{FS_PFS0, FS_ROMFS, Nca, PROGRAM, PUBLIC_DATA, Section};
 use crate::pfs::{Entry, read_pfs0};
 use crate::romfs::RomFs;
 use std::{
-    fs, io,
+    fs::{self, File},
+    io::{self, Write},
     path::{Path, PathBuf},
 };
 
@@ -44,12 +45,24 @@ pub struct Job {
     pub out: PathBuf,
     /// Put every DLC in `out/romfs` instead of `out/dlc/<title id>/romfs`.
     pub merge_dlc: bool,
+    /// Free bytes at a path; `None` skips the check.
+    pub free_space: Option<fn(&Path) -> io::Result<u64>>,
+}
+
+/// Everything is written here, inside `out`, and only moved to its final name when complete.
+pub const PARTIAL: &str = "ersa-incompleto";
+
+const OUTPUTS: [&str; 3] = ["exefs", "romfs", "dlc"];
+
+/// True for the error `extract` returns when `progress` asked it to stop.
+pub fn is_cancelled(e: &io::Error) -> bool {
+    e.kind() == io::ErrorKind::Interrupted
 }
 
 /// Extracts ExeFS and RomFS with the update applied, plus the DLCs.
 /// Everything is opened before the first write, so bad inputs leave `out` untouched.
-pub fn extract(job: &Job, keys: &mut Keys) -> io::Result<Stats> {
-    for sub in ["romfs", "exefs", "dlc"] {
+pub fn extract(job: &Job, keys: &mut Keys, progress: &mut dyn FnMut(u64, u64) -> bool) -> io::Result<Stats> {
+    for sub in OUTPUTS {
         let p = job.out.join(sub);
         if p.exists() {
             return bad(format!("{} já existe; escolha outra pasta de saída", p.display()));
@@ -75,32 +88,132 @@ pub fn extract(job: &Job, keys: &mut Keys) -> io::Result<Stats> {
         dlcs.extend(in_file(&p.name, open_dlcs(open_ncas(p, keys)?, base.program_id))?);
     }
 
-    let mut buf = vec![0u8; BUF];
-    let mut st = Stats { bundled_update: has_update && job.update.is_none(), ..Stats::default() };
-    let romfs_dir = job.out.join("romfs");
-    if let Some(files) = game.exefs {
-        let dir = job.out.join("exefs");
-        fs::create_dir_all(&dir)?;
-        for f in files {
-            copy_out(&f.data, 0, f.data.len(), &dir.join(&f.name), &mut buf)?;
-            st.files += 1;
-            st.bytes += f.data.len();
+    let total = [
+        game.exefs.iter().flatten().fold(0u64, |sum, f| sum.saturating_add(f.data.len())),
+        game.patched.as_ref().map_or(0, RomFs::size),
+        game.romfs.as_ref().map_or(0, RomFs::size),
+    ]
+    .into_iter()
+    .chain(dlcs.iter().map(|d| d.1.size()))
+    .fold(0, u64::saturating_add);
+
+    let partial = job.out.join(PARTIAL);
+    if partial.exists() {
+        // Left by a run that was killed; also frees the space it was using.
+        fs::remove_dir_all(&partial)?;
+    }
+    fs::create_dir_all(&job.out)?;
+    if let Some(free_space) = job.free_space {
+        let free = free_space(&job.out)?;
+        if free < total {
+            return bad(format!("sem espaço: precisa de {total} bytes, há {free} livres"));
         }
     }
-    if let Some(r) = game.patched {
-        r.extract(&romfs_dir, &mut buf, &mut st)?;
+
+    let stats = Stats { bundled_update: has_update && job.update.is_none(), ..Stats::default() };
+    let mut w = Writer { root: partial.clone(), buf: vec![0; BUF], total, progress, stats };
+    let written = write_all(&mut w, &game, &dlcs, job.merge_dlc).and_then(|()| publish(&partial, &job.out));
+    if let Err(e) = written {
+        return Err(match fs::remove_dir_all(&partial) {
+            Err(r) if r.kind() != io::ErrorKind::NotFound => {
+                io::Error::new(e.kind(), format!("{e}; sobrou {} ({r})", partial.display()))
+            }
+            _ => e,
+        });
     }
-    if let Some(r) = game.romfs {
-        r.extract(&romfs_dir, &mut buf, &mut st)?;
+    Ok(w.stats)
+}
+
+fn write_all(w: &mut Writer, game: &Game, dlcs: &[(u64, RomFs<Section>)], merge_dlc: bool) -> io::Result<()> {
+    w.report()?;
+    w.create_dir(Path::new(""))?;
+    let romfs = Path::new("romfs");
+    if let Some(files) = &game.exefs {
+        let dir = Path::new("exefs");
+        w.create_dir(dir)?;
+        for f in files {
+            w.copy(&f.data, 0, f.data.len(), &dir.join(&f.name))?;
+        }
+    }
+    if let Some(r) = &game.patched {
+        r.extract(romfs, w)?;
+    }
+    if let Some(r) = &game.romfs {
+        r.extract(romfs, w)?;
     }
     for (id, r) in dlcs {
-        let dir = match job.merge_dlc {
-            true => romfs_dir.clone(),
-            false => job.out.join("dlc").join(format!("{id:016x}")).join("romfs"),
-        };
-        r.extract(&dir, &mut buf, &mut st)?;
+        match merge_dlc {
+            true => r.extract(romfs, w)?,
+            false => r.extract(&Path::new("dlc").join(format!("{id:016x}")).join("romfs"), w)?,
+        }
     }
-    Ok(st)
+    Ok(())
+}
+
+/// Moves the finished folders to `out`: all of them or none.
+fn publish(partial: &Path, out: &Path) -> io::Result<()> {
+    let done: Vec<_> = OUTPUTS.into_iter().filter(|sub| partial.join(sub).exists()).collect();
+    for sub in &done {
+        let to = out.join(sub);
+        if to.exists() {
+            return bad(format!("{} já existe; foi criado durante a extração", to.display()));
+        }
+    }
+    for (i, sub) in done.iter().enumerate() {
+        if let Err(mut e) = fs::rename(partial.join(sub), out.join(sub)) {
+            for moved in &done[..i] {
+                if let Err(undo) = fs::rename(out.join(moved), partial.join(moved)) {
+                    e = io::Error::new(e.kind(), format!("{e}; sobrou {} ({undo})", out.join(moved).display()));
+                }
+            }
+            return Err(e);
+        }
+    }
+    // Empty by now, and the result is already complete: failing here would only mislead.
+    let _ = fs::remove_dir(partial);
+    Ok(())
+}
+
+/// Writes files under `root`, counting them and reporting progress. Paths are relative to `root`.
+pub(crate) struct Writer<'a> {
+    root: PathBuf,
+    buf: Vec<u8>,
+    total: u64,
+    progress: &'a mut dyn FnMut(u64, u64) -> bool,
+    stats: Stats,
+}
+
+impl Writer<'_> {
+    pub fn create_dir(&self, dir: &Path) -> io::Result<()> {
+        in_file(&dir.display().to_string(), fs::create_dir_all(self.root.join(dir)))
+    }
+
+    pub fn copy<S: Storage>(&mut self, src: &S, start: u64, len: u64, path: &Path) -> io::Result<()> {
+        let file = self.root.join(path);
+        let name = path.display().to_string();
+        if file.exists() {
+            self.stats.overwritten.push(path.into());
+        }
+        let mut out = in_file(&name, File::create(&file))?;
+        let mut done = 0;
+        while done < len {
+            let n = (len - done).min(BUF as u64) as usize;
+            let part = &mut self.buf[..n];
+            in_file(&name, src.read_at(start + done, part).and_then(|()| out.write_all(part)))?;
+            done += n as u64;
+            self.stats.bytes += n as u64;
+            self.report()?;
+        }
+        self.stats.files += 1;
+        Ok(())
+    }
+
+    fn report(&mut self) -> io::Result<()> {
+        match (self.progress)(self.stats.bytes, self.total) {
+            true => Ok(()),
+            false => Err(io::Error::new(io::ErrorKind::Interrupted, "cancelado")),
+        }
+    }
 }
 
 /// Prefixes an error with the input file it came from.
@@ -311,7 +424,7 @@ mod tests {
     }
 
     fn job(dir: &Path, base: &[u8]) -> Job {
-        Job { rom: nsp(dir, "base.nsp", &[base.to_vec()]), update: None, dlcs: vec![], out: dir.join("out"), merge_dlc: false }
+        Job { rom: nsp(dir, "base.nsp", &[base.to_vec()]), update: None, dlcs: vec![], out: dir.join("out"), merge_dlc: false, free_space: None }
     }
 
     fn find(hay: &[u8], needle: &[u8]) -> usize {
@@ -350,7 +463,7 @@ mod tests {
     }
 
     fn error(job: &Job) -> String {
-        extract(job, &mut keys()).expect_err("job accepted").to_string()
+        extract(job, &mut keys(), &mut |_, _| true).expect_err("job accepted").to_string()
     }
 
     fn romfs_error(extra: (usize, Vec<u8>)) -> String {
@@ -373,7 +486,7 @@ mod tests {
     #[test]
     fn extracts_exefs_and_romfs() {
         let d = dir("base");
-        let st = extract(&job(&d, &base_nca(&base_romfs())), &mut keys()).unwrap();
+        let st = extract(&job(&d, &base_nca(&base_romfs())), &mut keys(), &mut |_, _| true).unwrap();
         assert_eq!(st, Stats { files: 4, bytes: 8 + 4 + 4 + 11, ..Stats::default() });
         assert_eq!(read(&d, "exefs/main"), b"MAINCODE");
         assert_eq!(read(&d, "exefs/main.npdm"), b"NPDM");
@@ -393,7 +506,7 @@ mod tests {
     fn update_is_applied() {
         let d = dir("update");
         let update = Some(nsp(&d, "up.nsp", &[update_nca(BASE_ID)]));
-        extract(&Job { update, ..job(&d, &base_nca(&base_romfs())) }, &mut keys()).unwrap();
+        extract(&Job { update, ..job(&d, &base_nca(&base_romfs())) }, &mut keys(), &mut |_, _| true).unwrap();
         assert_eq!(read(&d, "exefs/main"), b"NEWCODE!");
         assert_eq!(read(&d, "romfs/a.bin"), b"BBBB");
         assert_eq!(read(&d, "romfs/sub/b.txt"), b"hello world");
@@ -412,7 +525,7 @@ mod tests {
         let d = dir("exefs-only");
         let nca = build_nca(PROGRAM, BASE_ID, vec![exefs_sec(b"NEWCODE!")]);
         let update = Some(nsp(&d, "up.nsp", &[nca]));
-        extract(&Job { update, ..job(&d, &base_nca(&base_romfs())) }, &mut keys()).unwrap();
+        extract(&Job { update, ..job(&d, &base_nca(&base_romfs())) }, &mut keys(), &mut |_, _| true).unwrap();
         assert_eq!(read(&d, "exefs/main"), b"NEWCODE!");
         assert_eq!(read(&d, "romfs/a.bin"), b"AAAA");
     }
@@ -421,7 +534,7 @@ mod tests {
     fn base_skips_patch_nca() {
         let d = dir("both");
         let both = nsp(&d, "both.nsp", &[update_nca(BASE_ID), base_nca(&base_romfs())]);
-        extract(&Job { rom: both, ..job(&d, b"") }, &mut keys()).unwrap();
+        extract(&Job { rom: both, ..job(&d, b"") }, &mut keys(), &mut |_, _| true).unwrap();
         assert_eq!(read(&d, "romfs/a.bin"), b"AAAA");
         assert_eq!(read(&d, "exefs/main"), b"MAINCODE");
     }
@@ -431,7 +544,7 @@ mod tests {
         let d = dir("dlc");
         let pack = [dlc_nca(BASE_ID + 0x1001, "one.bin"), dlc_nca(BASE_ID + 0x1002, "two.bin")];
         let dlcs = vec![nsp(&d, "dlc.nsp", &pack)];
-        let st = extract(&Job { dlcs, ..job(&d, &base_nca(&base_romfs())) }, &mut keys()).unwrap();
+        let st = extract(&Job { dlcs, ..job(&d, &base_nca(&base_romfs())) }, &mut keys(), &mut |_, _| true).unwrap();
         assert_eq!(read(&d, "dlc/0100000000002001/romfs/one.bin"), b"AAAA");
         assert_eq!(read(&d, "dlc/0100000000002002/romfs/two.bin"), b"AAAA");
         assert_eq!(read(&d, "romfs/sub/b.txt"), b"hello world");
@@ -443,11 +556,11 @@ mod tests {
         let d = dir("merge");
         let dlcs = vec![nsp(&d, "dlc.nsp", &[dlc_nca(BASE_ID + 0x1001, "one.bin")])];
         let job = Job { dlcs, merge_dlc: true, ..job(&d, &base_nca(&base_romfs())) };
-        let st = extract(&job, &mut keys()).unwrap();
+        let st = extract(&job, &mut keys(), &mut |_, _| true).unwrap();
         assert_eq!(read(&d, "romfs/a.bin"), b"AAAA");
         assert_eq!(read(&d, "romfs/one.bin"), b"AAAA");
         assert_eq!(read(&d, "romfs/sub/b.txt"), b"HELLO WORLD");
-        assert_eq!(st.overwritten, [d.join("out").join("romfs").join("sub").join("b.txt")]);
+        assert_eq!(st.overwritten, [Path::new("romfs").join("sub").join("b.txt")]);
         assert!(!d.join("out/dlc").exists());
     }
 
@@ -499,7 +612,7 @@ mod tests {
         let both = || nsp(&d, "both.nsp", &[update_nca(BASE_ID), base_nca(&base_romfs())]);
         let run = |job: Job| {
             let _ = fs::remove_dir_all(&job.out);
-            extract(&job, &mut keys()).unwrap().bundled_update
+            extract(&job, &mut keys(), &mut |_, _| true).unwrap().bundled_update
         };
         assert!(run(Job { rom: both(), ..job(&d, b"") }));
         assert!(!run(Job { rom: both(), update: Some(both()), ..job(&d, b"") }));
@@ -511,6 +624,93 @@ mod tests {
         let d = dir("name");
         let rom = Input { name: "Meu Jogo.nsp".into(), file: temp(&[0; 0x300]) };
         assert!(error(&Job { rom, ..job(&d, b"") }).starts_with("Meu Jogo.nsp: "));
+    }
+
+    fn names_in_out(d: &Path) -> Vec<String> {
+        let mut names: Vec<_> =
+            fs::read_dir(d.join("out")).unwrap().map(|e| e.unwrap().file_name().into_string().unwrap()).collect();
+        names.sort();
+        names
+    }
+
+    /// A job whose output folder already holds a file of the user's.
+    fn job_with_mine(d: &Path, romfs: &[u8]) -> Job {
+        fs::create_dir_all(d.join("out")).unwrap();
+        fs::write(d.join("out/mine.txt"), "keep").unwrap();
+        job(d, &base_nca(romfs))
+    }
+
+    #[test]
+    fn progress_is_monotonic_and_reaches_total() {
+        let d = dir("progress");
+        let mut calls = Vec::new();
+        let st = extract(&job(&d, &base_nca(&base_romfs())), &mut keys(), &mut |done, total| {
+            calls.push((done, total));
+            true
+        });
+        assert_eq!(st.unwrap().bytes, 27);
+        assert_eq!((calls[0], *calls.last().unwrap()), ((0, 27), (27, 27)));
+        assert!(calls.is_sorted() && calls.iter().all(|c| c.1 == 27), "{calls:?}");
+    }
+
+    #[test]
+    fn cancel_before_first_write() {
+        let d = dir("cancel-first");
+        let e = extract(&job_with_mine(&d, &base_romfs()), &mut keys(), &mut |_, _| false).unwrap_err();
+        assert!(is_cancelled(&e));
+        assert_eq!(names_in_out(&d), ["mine.txt"]);
+    }
+
+    #[test]
+    fn cancel_midway_leaves_nothing() {
+        let d = dir("cancel-mid");
+        let e = extract(&job_with_mine(&d, &base_romfs()), &mut keys(), &mut |done, _| done < 12).unwrap_err();
+        assert!(is_cancelled(&e));
+        assert_eq!(names_in_out(&d), ["mine.txt"]);
+    }
+
+    #[test]
+    fn write_error_leaves_nothing() {
+        let d = dir("write-error");
+        let job = job_with_mine(&d, &romfs::tests::build("same", "same"));
+        let e = extract(&job, &mut keys(), &mut |_, _| true).unwrap_err();
+        assert!(!is_cancelled(&e) && e.to_string().contains("same"), "{e}");
+        assert_eq!(names_in_out(&d), ["mine.txt"]);
+    }
+
+    #[test]
+    fn not_enough_space_writes_nothing() {
+        let d = dir("space");
+        let e = error(&Job { free_space: Some(|_| Ok(26)), ..job_with_mine(&d, &base_romfs()) });
+        assert!(e.contains("27") && e.contains("26"), "{e}");
+        assert_eq!(names_in_out(&d), ["mine.txt"]);
+        let job = Job { free_space: Some(|_| Ok(27)), ..job_with_mine(&d, &base_romfs()) };
+        assert!(extract(&job, &mut keys(), &mut |_, _| true).is_ok());
+    }
+
+    #[test]
+    fn leftover_partial_is_removed() {
+        let d = dir("leftover");
+        let job = job_with_mine(&d, &base_romfs());
+        fs::create_dir_all(d.join("out").join(PARTIAL).join("romfs")).unwrap();
+        fs::write(d.join("out").join(PARTIAL).join("romfs/lixo.bin"), "x").unwrap();
+        extract(&job, &mut keys(), &mut |_, _| true).unwrap();
+        assert_eq!(names_in_out(&d), ["exefs", "mine.txt", "romfs"]);
+        assert!(!d.join("out/romfs/lixo.bin").exists());
+    }
+
+    #[test]
+    fn output_created_meanwhile_is_untouched() {
+        let d = dir("meanwhile");
+        let theirs = d.join("out/romfs/theirs.txt");
+        let e = extract(&job(&d, &base_nca(&base_romfs())), &mut keys(), &mut |_, _| {
+            fs::create_dir_all(theirs.parent().unwrap()).unwrap();
+            fs::write(&theirs, "keep").unwrap();
+            true
+        });
+        assert!(e.unwrap_err().to_string().contains("já existe"));
+        assert_eq!(names_in_out(&d), ["romfs"]);
+        assert_eq!(fs::read_dir(d.join("out/romfs")).unwrap().count(), 1);
     }
 
     #[test]

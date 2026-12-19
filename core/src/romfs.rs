@@ -1,8 +1,8 @@
 //! RomFS: walks the directory/file metadata tables and streams each file to disk.
-use crate::extract::Stats;
-use crate::io::{Storage, bad, check_window, copy_out, safe_name, u32le, u64le};
+use crate::extract::Writer;
+use crate::io::{Storage, bad, check_window, safe_name, u32le, u64le};
 use std::{
-    fs, io,
+    io,
     path::{Path, PathBuf},
 };
 
@@ -67,19 +67,17 @@ impl<S: Storage> RomFs<S> {
         Ok(Self { data: r, dirs, files })
     }
 
-    pub fn extract(&self, out: &Path, buf: &mut [u8], st: &mut Stats) -> io::Result<()> {
+    pub fn size(&self) -> u64 {
+        self.files.iter().fold(0, |sum, f| sum.saturating_add(f.2))
+    }
+
+    /// Writes the tree under `dir`, relative to the writer's root.
+    pub(crate) fn extract(&self, dir: &Path, w: &mut Writer) -> io::Result<()> {
         for d in &self.dirs {
-            fs::create_dir_all(out.join(d))?;
+            w.create_dir(&dir.join(d))?;
         }
         for (path, start, size) in &self.files {
-            let file = out.join(path);
-            let replaced = file.exists();
-            copy_out(&self.data, *start, *size, &file, buf)?;
-            if replaced {
-                st.overwritten.push(file);
-            }
-            st.files += 1;
-            st.bytes += size;
+            w.copy(&self.data, *start, *size, &dir.join(path))?;
         }
         Ok(())
     }
