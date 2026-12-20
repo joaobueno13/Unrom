@@ -2,8 +2,9 @@
 use crate::bktr::{Patched, Sparse};
 use crate::compressed::Compressed;
 use crate::crypto::{ctr_apply, ecb_dec, xts_dec};
-use crate::io::{Storage, SubFile, bad, check_window, u32le, u64le};
+use crate::io::{Storage, bad, check_window, u32le, u64le};
 use crate::keys::Keys;
+use crate::ncz::Raw;
 use std::{io, sync::Arc};
 
 pub const PROGRAM: u8 = 0;
@@ -15,7 +16,7 @@ const AES_CTR: u8 = 3;
 const AES_CTR_EX: u8 = 4;
 
 pub struct Nca {
-    raw: SubFile,
+    pub(crate) raw: Raw,
     hdr: Vec<u8>,
     key: Result<[u8; 16], String>,
     pub content_type: u8,
@@ -23,7 +24,7 @@ pub struct Nca {
 }
 
 impl Nca {
-    pub fn open(raw: SubFile, keys: &Keys) -> io::Result<Self> {
+    pub fn open(raw: Raw, keys: &Keys) -> io::Result<Self> {
         let Some(hk) = keys.header_key() else {
             return bad("prod.keys sem header_key");
         };
@@ -82,6 +83,14 @@ impl Nca {
     /// Whether there is a section of the given FS type; an error if it cannot be opened.
     pub fn has_section(&self, fs_type: u8) -> io::Result<bool> {
         Ok(self.raw_section(fs_type)?.is_some())
+    }
+
+    /// Whether the header lists a section of the given FS type; nothing else is read.
+    pub fn lists_section(&self, fs_type: u8) -> bool {
+        (0..4).any(|i| {
+            u32le(&self.hdr, 0x244 + i * 0x10) > u32le(&self.hdr, 0x240 + i * 0x10)
+                && self.hdr[0x402 + i * 0x200] == fs_type
+        })
     }
 
     /// True for an update NCA, whose RomFS only makes sense on top of a base.
@@ -201,7 +210,7 @@ fn hex(b: &[u8]) -> String {
 /// Decrypted window of an NCA. `base` is relative to the NCA start, which is what CTR counts from.
 #[derive(Clone)]
 pub struct Section {
-    pub(crate) raw: SubFile,
+    pub(crate) raw: Raw,
     pub(crate) base: u64,
     pub(crate) len: u64,
     pub(crate) key: Option<[u8; 16]>,

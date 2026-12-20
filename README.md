@@ -1,6 +1,6 @@
 # UnromFS
 
-App Android que extrai as pastas `romfs` e `exefs` de arquivos `.nsp` e `.xci` do Nintendo Switch, com update e DLCs. Funciona sem internet.
+App Android que extrai as pastas `romfs` e `exefs` de arquivos `.nsp`, `.xci`, `.nsz` e `.xcz` do Nintendo Switch, com update e DLCs. Funciona sem internet.
 
 > [!IMPORTANT]
 > **Traga as suas próprias ROMs e keys.** O UnromFS não inclui, não baixa e não indica onde conseguir jogos ou keys. Ele é para dumps feitos por você, dos jogos que você comprou, com as keys do seu próprio console. Pedidos de jogos, keys ou links serão fechados.
@@ -36,22 +36,22 @@ Enquanto extrai, tudo fica em `unromfs-incompleto/`, e só vai para o lugar fina
 
 ## Limites
 
-- Não abre `.nsz` nem `.xcz`.
+- Alguns `.nsz` e `.xcz` (os do tipo *solid*) precisam ser descompactados antes. O app faz isso sozinho, mas leva mais tempo e usa, durante a extração, um espaço extra do tamanho do jogo.
 - Algumas ROMs (romfs esparso) vêm sem os trechos que o update substitui. Elas só extraem junto com o update; sem ele, o app avisa.
-- Romfs comprimido e esparso foram testados só com arquivos artificiais, feitos a partir da documentação do formato.
+- Romfs comprimido, romfs esparso, `.nsz` e `.xcz` foram testados só com arquivos artificiais, feitos a partir da documentação do formato.
 - Procura jogos na pasta escolhida e nas que estão direto dentro dela, não mais fundo.
 - Não confere os hashes do jogo: um dump com defeito pode gerar arquivos com defeito.
 
 ## Próximas versões
 
-A ideia é abrir `.nsz` e `.xcz` (1.2) e dar mais controle sobre a extração (1.3). É uma intenção, não uma promessa; os detalhes estão no [planejamento](docs/planejamento.md).
+A ideia é dar mais controle sobre a extração (1.3). É uma intenção, não uma promessa; os detalhes estão no [planejamento](docs/planejamento.md).
 
 ## Relatar erros
 
 Abra uma *issue* no GitHub com:
 
 - o texto do botão **Copiar erro**, que já traz a mensagem, a versão do app, o aparelho e a versão do Android, sem as suas pastas;
-- o formato do arquivo (`.nsp` ou `.xci`) e se usou update ou DLCs.
+- o formato do arquivo (`.nsp`, `.xci`, `.nsz` ou `.xcz`) e se usou update ou DLCs.
 
 **Nunca envie** keys, ROMs, arquivos extraídos dos jogos ou links para eles.
 
@@ -89,7 +89,7 @@ android\gradlew.bat -p android assembleRelease
 ```
 
 ```powershell
-& "$env:ANDROID_HOME\build-tools\36.0.0\apksigner.bat" sign --ks "$HOME\unromfs-release.jks" --out unromfs-1.1.0.apk android\app\build\outputs\apk\release\app-release-unsigned.apk
+& "$env:ANDROID_HOME\build-tools\36.0.0\apksigner.bat" sign --ks "$HOME\unromfs-release.jks" --out unromfs-1.2.0.apk android\app\build\outputs\apk\release\app-release-unsigned.apk
 ```
 
 ## Aviso legal
@@ -98,4 +98,4 @@ Projeto independente e sem fins lucrativos, sem ligação com a Nintendo nem apr
 
 ## Licença
 
-[MIT](LICENSE), só para o código deste projeto. O app é fornecido como está, sem garantia. As licenças das bibliotecas usadas estão em [licenses.txt](android/app/src/main/assets/licenses.txt). Os formatos foram implementados com base no [hactool](https://github.com/SciresM/hactool), no comportamento do [Atmosphère](https://github.com/Atmosphere-NX/Atmosphere) e na documentação do [Switchbrew](https://switchbrew.org/wiki/NCA).
+[MIT](LICENSE), só para o código deste projeto. O app é fornecido como está, sem garantia. As licenças das bibliotecas usadas estão em [licenses.txt](android/app/src/main/assets/licenses.txt). Os formatos foram implementados com base no [hactool](https://github.com/SciresM/hactool), no comportamento do [Atmosphère](https://github.com/Atmosphere-NX/Atmosphere) e na documentação do [Switchbrew](https://switchbrew.org/wiki/NCA); o NSZ, no [nsz](https://github.com/nicoboss/nsz).

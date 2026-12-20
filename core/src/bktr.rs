@@ -1,6 +1,7 @@
 //! BKTR tables: an update's RomFS stitched from the base and the update, and the map of a sparse section.
-use crate::io::{Storage, SubFile, bad, check_window, u32le, u64le};
+use crate::io::{Storage, bad, check_window, u32le, u64le};
 use crate::nca::Section;
+use crate::ncz::Raw;
 use std::{io, sync::Arc};
 
 /// Size of a table node and of each entry bucket; both start with a 0x10-byte header.
@@ -30,7 +31,7 @@ fn read_relocs(sec: &Section, info: &[u8]) -> io::Result<(Vec<Reloc>, u64)> {
 
 /// Where the bytes of a sparse section are stored. What an update replaces is left out of the base.
 pub(crate) struct Sparse {
-    stored: SubFile,
+    stored: Raw,
     /// Where the section starts, in the virtual offsets of the NCA.
     pub start: u64,
     relocs: Vec<Reloc>,
@@ -288,11 +289,11 @@ pub(crate) mod tests {
             ctr_apply(&KEY, ctr, (AT + from) as u64, &mut file[AT + from..AT + to]);
         }
         let len = img.body.len() as u64;
-        Section { raw: temp(&file), base: AT as u64, len, key: Some(KEY), ctr_upper: SECURE | GENERATION, sparse: None }
+        Section { raw: Raw::File(temp(&file)), base: AT as u64, len, key: Some(KEY), ctr_upper: SECURE | GENERATION, sparse: None }
     }
 
     fn base_section(bytes: &[u8]) -> Section {
-        Section { raw: temp(bytes), base: 0, len: bytes.len() as u64, key: None, ctr_upper: 0, sparse: None }
+        Section { raw: Raw::File(temp(bytes)), base: 0, len: bytes.len() as u64, key: None, ctr_upper: 0, sparse: None }
     }
 
     fn base_bytes() -> Vec<u8> {

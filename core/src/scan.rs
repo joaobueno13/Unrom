@@ -42,7 +42,7 @@ pub struct Scan {
     pub failed: Vec<String>,
 }
 
-/// Looks at `path`, or at the NSPs and XCIs in it and in its direct subfolders if it is a folder.
+/// Looks at `path`, or at the NSPs, XCIs, NSZs and XCZs in it and in its direct subfolders if it is a folder.
 /// Files that cannot be opened are reported and do not stop the search.
 pub fn scan(path: &Path, keys: &mut Keys) -> io::Result<Scan> {
     let mut found = Scan::default();
@@ -111,8 +111,8 @@ fn files(path: &Path) -> io::Result<Vec<PathBuf>> {
         }
     }
     files.retain(|f| {
-        let is = |kind| f.extension().is_some_and(|e| e.eq_ignore_ascii_case(kind));
-        (is("nsp") || is("xci")) && f.is_file()
+        let is = |kind: &str| f.extension().is_some_and(|e| e.eq_ignore_ascii_case(kind));
+        ["nsp", "xci", "nsz", "xcz"].into_iter().any(is) && f.is_file()
     });
     files.sort_by_cached_key(|f| f.to_string_lossy().to_lowercase());
     Ok(files)
@@ -147,16 +147,12 @@ fn game_id(id: u64) -> u64 {
     id & !0xFFF
 }
 
-/// 0 if the file does not say.
-pub(crate) fn dlc_version(ncas: &[Nca], id: u64) -> u32 {
-    version(&metas(ncas), id)
-}
-
-fn metas(ncas: &[Nca]) -> Vec<Meta> {
+pub(crate) fn metas(ncas: &[Nca]) -> Vec<Meta> {
     ncas.iter().filter(|n| n.content_type == META).filter_map(meta).collect()
 }
 
-fn version(metas: &[Meta], id: u64) -> u32 {
+/// 0 if the file does not say.
+pub(crate) fn version(metas: &[Meta], id: u64) -> u32 {
     metas.iter().find(|m| m.id == id).map_or(0, |m| m.version)
 }
 
@@ -196,7 +192,7 @@ fn parts(ncas: &[Nca]) -> Vec<Part> {
     parts
 }
 
-struct Meta {
+pub(crate) struct Meta {
     id: u64,
     version: u32,
     kind: u8,
@@ -238,7 +234,7 @@ fn icon(files: &RomFs<View>) -> Option<Vec<u8>> {
 mod tests {
     use super::*;
     use crate::extract::{Job, extract};
-    use crate::extract::tests::{BASE_ID, base_nca, base_romfs, build_nca, dir, dlc_nca, exefs_sec, keys, nsp, pfs_sec, romfs_sec, update_nca};
+    use crate::extract::tests::{BASE_ID, base_nca, base_romfs, big_base, build_nca, dir, dlc_nca, exefs_sec, keys, ncz, nsp, pfs_sec, romfs_sec, update_nca};
     use crate::romfs::tests::build_files;
 
     fn meta_nca(id: u64, version: u32, kind: u8) -> Vec<u8> {
@@ -271,7 +267,7 @@ mod tests {
         let sub = d.join("updates");
         fs::create_dir_all(sub.join("deep")).unwrap();
         let patch = BASE_ID | 0x800;
-        nsp(&d, "jogo.NSP", &[base()]);
+        nsp(&d, "jogo.NSZ", &[ncz(&big_base(), None)]);
         nsp(&sub, "a.nsp", &[update_nca(BASE_ID), meta_nca(patch, 0x20000, PATCH)]);
         nsp(&sub, "b.nsp", &[update_nca(BASE_ID), meta_nca(patch, 0x10000, PATCH)]);
         nsp(&sub.join("deep"), "c.nsp", &[update_nca(BASE_ID), meta_nca(patch, 0x90000, PATCH)]);
@@ -285,7 +281,7 @@ mod tests {
 
         let s = scan(&d, &mut keys()).unwrap();
         let [game, other] = &s.games[..] else { panic!("{s:?}") };
-        assert_eq!((game.id, file(&game.rom), file(&game.update), game.update_version), (BASE_ID, "jogo.NSP".into(), "a.nsp".into(), 0x20000));
+        assert_eq!((game.id, file(&game.rom), file(&game.update), game.update_version), (BASE_ID, "jogo.NSZ".into(), "a.nsp".into(), 0x20000));
         assert_eq!(game.dlcs.iter().map(|p| name_of(p)).collect::<Vec<_>>(), ["dlc1.nsp", "pack.nsp"]);
         assert_eq!((file(&other.rom), file(&other.update)), ("-".into(), "other.nsp".into()));
         assert!(s.failed.len() == 1 && s.failed[0].starts_with("ruim.xci: "), "{:?}", s.failed);

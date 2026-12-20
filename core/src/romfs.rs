@@ -70,6 +70,8 @@ impl<S: Storage> RomFs<S> {
             }
             dirs.push(path);
         }
+        // In the order they are stored: the next one is then often already read, or decompressed.
+        files.sort_by_key(|f| f.1);
         Ok(Self { data: r, dirs, files })
     }
 

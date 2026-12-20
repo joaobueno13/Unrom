@@ -127,7 +127,7 @@ impl Storage for Compressed {
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
-    use crate::{bktr::tests::table, nca::Section, pfs::tests::temp};
+    use crate::{bktr::tests::table, nca::Section, ncz::Raw, pfs::tests::temp};
 
     /// Data level holding `data` in blocks of `size` (raw, LZ4 or zeros), and its CompressionInfo.
     pub fn pack(data: &[u8], size: usize) -> (Vec<u8>, Vec<u8>) {
@@ -157,7 +157,7 @@ pub(crate) mod tests {
 
     fn open(body: &[u8], info: &[u8]) -> io::Result<Compressed> {
         let len = body.len() as u64;
-        Compressed::new(View::Section(Section { raw: temp(body), base: 0, len, key: None, ctr_upper: 0, sparse: None }), info)
+        Compressed::new(View::Section(Section { raw: Raw::File(temp(body)), base: 0, len, key: None, ctr_upper: 0, sparse: None }), info)
     }
 
     /// Compressible, with a run of zeros that covers whole blocks.

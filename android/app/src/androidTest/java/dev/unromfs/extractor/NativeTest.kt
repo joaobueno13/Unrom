@@ -61,6 +61,14 @@ class NativeTest {
     }
 
     @Test
+    fun extractsCompressedFiles() {
+        extract(listOf(input("packed.bin"), input("update.bin")), update = true)
+        assertEquals("NEWCODE!", text("exefs/main"))
+        assertEquals("BBBB", text("romfs/a.bin"))
+        assertEquals(setOf("exefs", "romfs"), out.list()!!.toSet())
+    }
+
+    @Test
     fun scanFindsTheFiles() {
         val files = listOf("base", "update", "dlc").map { input("$it.nsp", asset("$it.bin")) }
         input("ruim.nsp", ByteArray(10))

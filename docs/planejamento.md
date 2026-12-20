@@ -26,9 +26,13 @@ Esses dois só entram quando aparecer um jogo que precise deles.
 
 ## 1.2: NSZ e XCZ
 
-- [ ] **Abrir `.nsz` e `.xcz`** como ROM base, update e DLC.
+Código pronto em 19/12/2026. Espera prova com jogo real.
 
-**Cuidado principal:** aplicar o update exige pular de um ponto a outro do arquivo. NSZ comprimido em blocos permite isso. O comprimido de uma vez só pode ser lido do começo ao fim; nesse caso o app teria de descompactar antes, com mais tempo e espaço. A decisão fica para o desenho da 1.2, com medidas no celular.
+- [x] **Abrir `.nsz` e `.xcz`** como ROM base, update e DLC.
+
+**Como ficou:** o NSZ comprimido em blocos é lido direto, em qualquer ponto. O comprimido de uma vez só (*solid*) é descompactado antes, numa pasta provisória que o app apaga no fim.
+
+Medido no PC com 264 MiB: NSP 285 MiB/s, NSZ em blocos 165 MiB/s, NSZ *solid* 105 MiB/s. No celular, fica para a 1.3.
 
 ## 1.3: controle e desempenho
 

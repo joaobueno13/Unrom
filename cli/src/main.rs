@@ -2,10 +2,10 @@ use unromfs_core::{container, extract::{self, Input, Job}, io::Storage, io::SubF
 use std::{path::{Path, PathBuf}, process::ExitCode, time::Instant};
 
 const USAGE: &str = "uso:
-  unromfs-cli list <arquivo.nsp|xci>
+  unromfs-cli list <arquivo.nsp|xci|nsz|xcz>
   unromfs-cli keys <prod.keys> [title.keys]
   unromfs-cli scan <pasta|arquivo> --keys <prod.keys> [--title-keys <title.keys>]
-  unromfs-cli extract <rom.nsp|xci> <saida> --keys <prod.keys> [--title-keys <title.keys>]
+  unromfs-cli extract <rom.nsp|xci|nsz|xcz> <saida> --keys <prod.keys> [--title-keys <title.keys>]
            [--update <update.nsp>] [--dlc <dlc.nsp>]... [--merge-dlc]";
 
 fn main() -> ExitCode {

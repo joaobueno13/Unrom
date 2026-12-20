@@ -185,6 +185,12 @@ dependencies = [
 ]
 
 [[package]]
+name = "ruzstd"
+version = "0.9.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "69e4ce4a039f42bf25920b95667e4d789e98749ab11bbb8d2c2936f788421bb5"
+
+[[package]]
 name = "semver"
 version = "1.0.28"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -261,25 +267,26 @@ checksum = "a2c754d6c33795a1c324727428e5a7dedb5b06195f9890bdbcba760d3e246563"
 
 [[package]]
 name = "unromfs-cli"
-version = "1.1.0"
+version = "1.2.0"
 dependencies = [
  "unromfs-core",
 ]
 
 [[package]]
 name = "unromfs-core"
-version = "1.1.0"
+version = "1.2.0"
 dependencies = [
  "aes",
  "ctr",
  "libc",
  "lz4_flex",
+ "ruzstd",
  "xts-mode",
 ]
 
 [[package]]
 name = "unromfs-jni"
-version = "1.1.0"
+version = "1.2.0"
 dependencies = [
  "jni",
  "libc",
