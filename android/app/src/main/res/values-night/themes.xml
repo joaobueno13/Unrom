@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Only for the moment before Compose draws: avoids a white flash. -->
+    <style name="App" parent="@android:style/Theme.Material.NoActionBar" />
+</resources>

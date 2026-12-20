@@ -137,16 +137,65 @@ class ExtractorScreenTest {
 
     @Test
     fun severalGamesAreOffered() {
-        var chosen: Game? = null
-        val games = listOf(game("Sem base", null), game("Completo", "/x/base.nsp"))
+        var chosen = emptyList<Game>()
+        val games = listOf(game("Sem base", null), game("Um", "/x/1.nsp"), game("Dois", "/x/2.nsp"))
         compose.setContent {
-            ExtractorScreen(Ui(true, false, ready, State.Idle, null, games = games), Actions(pickGame = { chosen = it }))
+            ExtractorScreen(Ui(true, false, ready, State.Idle, null, games = games), Actions(pickGames = { chosen = it }))
         }
         compose.onNodeWithText("falta a ROM base", substring = true).assertIsDisplayed()
         compose.onNodeWithText("Sem base").performClick()
-        assertEquals(null, chosen)
-        compose.onNodeWithText("Completo").performClick()
-        assertEquals("Completo", chosen?.name)
+        compose.onNodeWithTag("use-games").assertIsNotEnabled()
+        compose.onNodeWithText("Dois").performClick()
+        compose.onNodeWithTag("use-games").performClick()
+        assertEquals(listOf("Dois"), chosen.map { it.name })
+        compose.onNodeWithText("Um").performClick()
+        compose.onNodeWithTag("use-games").performClick()
+        assertEquals(listOf("Um", "Dois"), chosen.map { it.name })
+    }
+
+    @Test
+    fun queueMakesOneRequestForEachGame() {
+        val s = ready.with(listOf(game("Um: A", "/x/1.nsp"), game("Dois", "/x/2.nsp")))
+        assertTrue(canExtract(true, s, State.Idle))
+        val requests = s.requests { picked(it) }
+        assertEquals(listOf("${ready.out}/Um A", "${ready.out}/Dois"), requests.map { it.out })
+        assertEquals(listOf("Um: A", "Dois"), requests.map { it.title })
+        assertEquals(1, ready.requests { picked(it) }.size)
+    }
+
+    @Test
+    fun otherFilesForgetTheFolders() {
+        val s = ready.copy(options = Options(exefs = false, folders = setOf("Model")))
+        assertEquals(Options(exefs = false), s.with(game("Jogo", "/x/base.nsp")) { picked(it) }.options)
+    }
+
+    @Test
+    fun foldersArePicked() {
+        var picked = emptySet<String>()
+        val folders = listOf(Folder(ROOT_FILES, 5), Folder("Model", 10), Folder("Sound", 20))
+        compose.setContent {
+            ExtractorScreen(Ui(true, false, ready, State.Idle, null, folders = folders), Actions(pickFolders = { picked = it }))
+        }
+        compose.onNodeWithTag("folder-Sound").performClick()
+        compose.onNodeWithTag("use-folders").performClick()
+        assertEquals(setOf(ROOT_FILES, "Model"), picked)
+    }
+
+    @Test
+    fun changedOptionsShowEvenWhenClosed() {
+        show(ready.copy(options = Options(romfs = false)))
+        compose.onNodeWithTag("romfs").assertDoesNotExist()
+        compose.onNodeWithText("Mais opções (alteradas)").performScrollTo().performClick()
+        compose.onNodeWithTag("romfs").performScrollTo().assertIsEnabled()
+        compose.onNodeWithTag("folders").performScrollTo().assertIsNotEnabled()
+    }
+
+    @Test
+    fun queueShowsEachResult() {
+        show(state = State.QueueDone(listOf(Result("Um", null), Result("Dois", "sem espaço")), 1000))
+        compose.onNodeWithText("1 de 2 jogos extraídos").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("Dois: falhou").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("sem espaço").performScrollTo().assertIsDisplayed()
     }
 
     @Test

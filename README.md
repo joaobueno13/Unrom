@@ -25,12 +25,21 @@ Precisa de Android 11 ou mais novo, em aparelho de 64 bits (`arm64-v8a`).
 1. Escolha `prod.keys` e, se o jogo precisar, `title.keys`. Elas ficam guardadas só dentro do app.
 2. Toque em **Pasta do jogo** e use a pasta onde estão os arquivos. O app acha a ROM, o update mais novo e as DLCs, e mostra o nome e o ícone do jogo. Se preferir, escolha cada arquivo à mão; só a **ROM base** é obrigatória.
 3. Em **Saída**, crie ou escolha uma subpasta.
-4. Toque em **Extrair**. Pode apagar a tela ou sair do app; o progresso fica na notificação.
+4. Se quiser, abra **Mais opções** para extrair só uma parte ou conferir o dump antes.
+5. Toque em **Extrair**. Pode apagar a tela ou sair do app; o progresso fica na notificação.
 
 | Opção "Juntar DLCs no mesmo romfs" | Resultado |
 |---|---|
 | Desligada | `exefs/` e `romfs/` com o update aplicado, e `dlc/<id>/romfs/` para cada DLC |
 | Ligada | `exefs/` e um só `romfs/` com jogo, update e DLCs; em arquivo repetido, fica o último |
+
+**Mais opções**
+
+- **exefs e romfs:** extraia os dois ou só um deles.
+- **Pastas do romfs:** escolha quais pastas quer. Vale também para as DLCs.
+- **Conferir se o dump está perfeito:** lê tudo antes e compara com o hash que vem no nome de cada arquivo interno. Deixa mais lento.
+
+**Vários jogos:** se a pasta tiver mais de um, marque os que quiser. Eles são extraídos um depois do outro, cada um na sua subpasta. Se um falhar, os outros continuam.
 
 Enquanto extrai, tudo fica em `unromfs-incompleto/`, e só vai para o lugar final quando termina. O app não grava por cima de `romfs`, `exefs` ou `dlc` que já existam na saída.
 
@@ -40,11 +49,12 @@ Enquanto extrai, tudo fica em `unromfs-incompleto/`, e só vai para o lugar fina
 - Algumas ROMs (romfs esparso) vêm sem os trechos que o update substitui. Elas só extraem junto com o update; sem ele, o app avisa.
 - Romfs comprimido, romfs esparso, `.nsz` e `.xcz` foram testados só com arquivos artificiais, feitos a partir da documentação do formato.
 - Procura jogos na pasta escolhida e nas que estão direto dentro dela, não mais fundo.
-- Não confere os hashes do jogo: um dump com defeito pode gerar arquivos com defeito.
+- Sem a opção de conferir, um dump com defeito pode gerar arquivos com defeito.
+- Nos `.nsz` e `.xcz` do tipo *solid*, não dá para escolher as pastas.
 
 ## Próximas versões
 
-A ideia é dar mais controle sobre a extração (1.3). É uma intenção, não uma promessa; os detalhes estão no [planejamento](docs/planejamento.md).
+A versão 1.3 fecha o primeiro plano. O próximo passo é medir no celular para saber o que vale acelerar, e cuidar do visual e da tradução. É uma intenção, não uma promessa; os detalhes estão no [planejamento](docs/planejamento.md).
 
 ## Relatar erros
 
@@ -89,7 +99,7 @@ android\gradlew.bat -p android assembleRelease
 ```
 
 ```powershell
-& "$env:ANDROID_HOME\build-tools\36.0.0\apksigner.bat" sign --ks "$HOME\unromfs-release.jks" --out unromfs-1.2.0.apk android\app\build\outputs\apk\release\app-release-unsigned.apk
+& "$env:ANDROID_HOME\build-tools\36.0.0\apksigner.bat" sign --ks "$HOME\unromfs-release.jks" --out unromfs-1.3.0.apk android\app\build\outputs\apk\release\app-release-unsigned.apk
 ```
 
 ## Aviso legal

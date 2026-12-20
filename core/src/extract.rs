@@ -1,14 +1,17 @@
 //! Orchestrates extraction of a game's ExeFS and RomFS.
+use crate::clock::{self, CREATE, Times, timed};
 use crate::container;
 use crate::io::{Storage, SubFile, bad, safe_name, u32le};
-use crate::keys::Keys;
+use crate::keys::{Keys, hex};
 use crate::nca::{FS_PFS0, FS_ROMFS, Nca, PROGRAM, PUBLIC_DATA, View};
 use crate::ncz::{Ncz, Raw};
 use crate::pfs::{Entry, read_pfs0};
 use crate::pump::pump;
 use crate::romfs::RomFs;
 use crate::scan::{metas, version};
+use sha2::{Digest, Sha256};
 use std::{
+    collections::BTreeMap,
     fs::{self, File, OpenOptions},
     io,
     path::{Path, PathBuf},
@@ -24,6 +27,7 @@ pub struct Stats {
     pub overwritten: Vec<PathBuf>,
     /// The ROM also holds an update that `Job::update` did not ask for.
     pub bundled_update: bool,
+    pub times: Times,
 }
 
 /// An opened input; `name` is what error messages call it.
@@ -47,8 +51,26 @@ pub struct Job {
     pub out: PathBuf,
     /// Put every DLC in `out/romfs` instead of `out/dlc/<title id>/romfs`.
     pub merge_dlc: bool,
+    pub parts: Parts,
+    /// Check every NCA against its hash first.
+    pub verify: bool,
     /// Space at a path; `None` skips the check.
     pub free_space: Option<fn(&Path) -> io::Result<Space>>,
+}
+
+/// What to extract.
+pub struct Parts {
+    pub exefs: bool,
+    /// Of the game and of the DLCs.
+    pub romfs: bool,
+    /// First-level folders of the RomFS, `romfs::ROOT` for the files outside them; empty means all.
+    pub folders: Vec<String>,
+}
+
+impl Default for Parts {
+    fn default() -> Self {
+        Self { exefs: true, romfs: true, folders: vec![] }
+    }
 }
 
 pub struct Space {
@@ -93,72 +115,170 @@ pub fn extract(job: &Job, keys: &mut Keys, progress: &mut dyn FnMut(u64, u64) ->
     })
 }
 
+/// First-level folders of the RomFS this job would write, and the bytes in each.
+pub fn folders(job: &Job, keys: &mut Keys) -> io::Result<BTreeMap<String, u64>> {
+    let mut inputs = Inputs::open(job, keys)?;
+    if inputs.ncas(job).iter().any(|(_, nca)| nca.raw.is_solid()) {
+        return bad("este arquivo comprimido (NSZ solid) só mostra as pastas depois de extraído");
+    }
+    let (game, dlcs) = inputs.contents(job)?;
+    let mut all = BTreeMap::new();
+    for (name, size) in game.romfs.iter().chain(dlcs.iter().map(|d| &d.1)).flat_map(RomFs::folders) {
+        *all.entry(name).or_default() += size;
+    }
+    Ok(all)
+}
+
+/// The NCAs a job uses.
+struct Inputs<'a> {
+    base: Nca,
+    /// An update for the base came in the same file.
+    has_update: bool,
+    update: Option<(&'a str, Nca)>,
+    dlcs: Vec<(&'a str, Dlc)>,
+}
+
+type Contents = (Game, Vec<(u64, RomFs<View>)>);
+
+impl<'a> Inputs<'a> {
+    /// Only headers are read here.
+    fn open(job: &'a Job, keys: &mut Keys) -> io::Result<Self> {
+        let (base, has_update) = in_file(&job.rom.name, base_program(open_ncas(&job.rom, keys)?))?;
+        let mut update = None;
+        if let Some(p) = &job.update {
+            let ncas = open_ncas(p, keys)?;
+            update = Some((p.name.as_str(), in_file(&p.name, update_program(ncas, base.program_id))?));
+        }
+        let mut dlcs = Vec::new();
+        for p in &job.dlcs {
+            let ncas = open_ncas(p, keys)?;
+            dlcs.extend(in_file(&p.name, dlc_ncas(ncas, base.program_id))?.into_iter().map(|d| (p.name.as_str(), d)));
+        }
+        Ok(Self { base, has_update, update, dlcs: newest(dlcs) })
+    }
+
+    /// All of them, with the name of the file each one came in.
+    fn ncas(&mut self, job: &'a Job) -> Vec<(&'a str, &mut Nca)> {
+        [(job.rom.name.as_str(), &mut self.base)]
+            .into_iter()
+            .chain(self.update.as_mut().map(|(name, nca)| (*name, nca)))
+            .chain(self.dlcs.iter_mut().map(|(name, d)| (*name, &mut d.nca)))
+            .collect()
+    }
+
+    fn contents(&self, job: &Job) -> io::Result<Contents> {
+        let rom = job.rom.name.as_str();
+        let Self { base, update, dlcs, .. } = self;
+        let Parts { exefs, romfs, folders } = &job.parts;
+        let mut game = Game::default();
+        if let Some((name, nca)) = update {
+            let base_has_romfs = in_file(rom, base.has_section(FS_ROMFS))?;
+            game = in_file(name, open_update(nca, base, base_has_romfs))?;
+        }
+        // Whatever the update does not bring comes from the base.
+        if *exefs && game.exefs.is_none() {
+            game.exefs = in_file(rom, open_exefs(base))?;
+        }
+        if *romfs && game.romfs.is_none() {
+            game.romfs = in_file(rom, open_romfs(base))?;
+        }
+        game.exefs = game.exefs.filter(|_| *exefs);
+        game.romfs = game.romfs.filter(|_| *romfs);
+        let mut all = Vec::new();
+        for (name, d) in dlcs.iter().filter(|_| *romfs) {
+            all.extend(in_file(name, open_romfs(&d.nca))?.map(|r| (d.nca.program_id, r)));
+        }
+        if !folders.is_empty() {
+            game.romfs.iter_mut().chain(all.iter_mut().map(|d| &mut d.1)).for_each(|r| r.keep(folders));
+            game.romfs = game.romfs.filter(|r| r.dirs() > 0);
+            all.retain(|d| d.1.dirs() > 0);
+        }
+        if game.exefs.is_none() && game.romfs.is_none() && all.is_empty() {
+            return bad("não há nada para extrair com essas opções");
+        }
+        Ok((game, all))
+    }
+}
+
 fn run(
     job: &Job,
     keys: &mut Keys,
     progress: &mut dyn FnMut(u64, u64) -> bool,
     partial: &mut Partial,
 ) -> io::Result<Stats> {
-    let rom = job.rom.name.as_str();
-    let (mut base, has_update) = in_file(rom, base_program(open_ncas(&job.rom, keys)?))?;
-    let mut update = None;
-    if let Some(p) = &job.update {
-        let ncas = open_ncas(p, keys)?;
-        update = Some((p.name.as_str(), in_file(&p.name, update_program(ncas, base.program_id))?));
-    }
-    let mut dlcs = Vec::new();
-    for p in &job.dlcs {
-        let ncas = open_ncas(p, keys)?;
-        dlcs.extend(in_file(&p.name, dlc_ncas(ncas, base.program_id))?.into_iter().map(|d| (p.name.as_str(), d)));
-    }
-    let mut dlc_ncas = newest(dlcs);
-
+    let mut inputs = Inputs::open(job, keys)?;
     let mut bufs = [vec![0; BUF], vec![0; BUF]];
-    let mut solid: Vec<_> = [(rom, &mut base)]
-        .into_iter()
-        .chain(update.as_mut().map(|(name, nca)| (*name, nca)))
-        .chain(dlc_ncas.iter_mut().map(|(name, d)| (*name, &mut d.nca)))
-        .collect();
-    // What comes out is not known yet; it tends to have about the same size.
-    let guess = solid.iter().map(|(_, nca)| nca.raw.len()).fold(0, u64::saturating_add);
-    solid.retain(|(_, nca)| nca.raw.is_solid());
-    let unpacked = solid.iter().map(|(_, nca)| nca.raw.len()).fold(0, u64::saturating_add);
+    let mut ncas = inputs.ncas(job);
+    let sum = |ncas: &[(&str, &mut Nca)]| ncas.iter().map(|(_, nca)| nca.raw.len()).fold(0, u64::saturating_add);
+    // Work done before extracting counts as progress too. What comes out is not known yet; it tends
+    // to have about the same size as what goes in.
+    let inputs_size = sum(&ncas);
+    let checked = if job.verify { inputs_size } else { 0 };
+    let solid: Vec<_> = ncas.iter_mut().filter(|(_, nca)| nca.raw.is_solid()).map(|(name, nca)| (*name, &mut **nca)).collect();
+    let unpacked = sum(&solid);
+    let before = unpacked.saturating_add(checked);
+    let early: &mut dyn FnMut(u64) -> bool = &mut |done| progress(done, before.saturating_add(inputs_size));
     if !solid.is_empty() {
-        let progress: &mut dyn FnMut(u64) -> bool = &mut |done| progress(done, unpacked.saturating_add(guess));
-        unpack(job, solid, unpacked, partial, &mut bufs, progress)?;
+        unpack(job, solid, unpacked, partial, &mut bufs, early)?;
     }
-    let progress: &mut dyn FnMut(u64, u64) -> bool =
-        &mut |done, total| progress(unpacked + done, unpacked.saturating_add(total));
+    if job.verify {
+        verify(&ncas, &mut bufs, &mut |done| early(unpacked + done))?;
+    }
+    let progress: &mut dyn FnMut(u64, u64) -> bool = &mut |done, total| progress(before + done, before.saturating_add(total));
 
-    let base_has_romfs = in_file(rom, base.has_section(FS_ROMFS))?;
-    let mut game = Game::default();
-    if let Some((name, nca)) = &update {
-        game = in_file(name, open_update(nca, &base, base_has_romfs))?;
-    }
-    // Whatever the update does not bring comes from the base.
-    if game.exefs.is_none() {
-        game.exefs = in_file(rom, open_exefs(&base))?;
-    }
-    if game.romfs.is_none() {
-        game.romfs = in_file(rom, open_romfs(&base))?;
-    }
-    let dlcs: Vec<_> = dlc_ncas
-        .iter()
-        .filter_map(|(name, d)| in_file(name, open_romfs(&d.nca)).transpose().map(|r| Ok((d.nca.program_id, r?))))
-        .collect::<io::Result<_>>()?;
-
+    let (game, dlcs) = inputs.contents(job)?;
     let total = size(&game, &dlcs, 1);
     partial.prepare(&mut || progress(0, total))?;
     check_space(job, |block| size(&game, &dlcs, block).saturating_add(dirs(&game, &dlcs).saturating_mul(block)))?;
 
-    let stats = Stats { bundled_update: has_update && job.update.is_none(), ..Stats::default() };
+    let stats = Stats { bundled_update: inputs.has_update && job.update.is_none(), ..Stats::default() };
     let mut w = Writer { root: partial.dir.clone(), bufs, total, progress, stats };
     partial.ours = true;
+    clock::reset();
     write_all(&mut w, &game, &dlcs, job.merge_dlc)?;
-    let stats = w.stats;
-    drop((game, dlcs, base, update, dlc_ncas)); // closes the decompressed files, about to be deleted
+    let stats = Stats { times: clock::times(), ..w.stats };
+    drop((game, dlcs, inputs)); // closes the decompressed files, about to be deleted
     publish(&partial.dir, &job.out)?;
     Ok(stats)
+}
+
+/// Compares each NCA with the hash it is named after.
+fn verify(ncas: &[(&str, &mut Nca)], bufs: &mut [Vec<u8>; 2], progress: &mut dyn FnMut(u64) -> bool) -> io::Result<()> {
+    let mut done = 0;
+    for (name, nca) in ncas {
+        let Some(want) = nca.hash else {
+            return in_file(name, bad("o arquivo não traz o hash para conferir; desligue a conferência para extrair assim mesmo"));
+        };
+        let mut sha = Sha256::new();
+        let step = &mut |n: u64| {
+            done += n;
+            if progress(done) { Ok(()) } else { Err(cancelled()) }
+        };
+        match pump(&nca.raw, 0, nca.raw.len(), &mut Hasher(&mut sha), bufs, step) {
+            Err(e) if is_cancelled(&e) => return Err(e),
+            r => in_file(name, r)?,
+        }
+        if sha.finalize()[..16] != want {
+            return in_file(
+                name,
+                bad("o conteúdo não bate com o hash: o dump tem defeito ou foi modificado; desligue a conferência para extrair assim mesmo"),
+            );
+        }
+    }
+    Ok(())
+}
+
+struct Hasher<'a>(&'a mut Sha256);
+
+impl io::Write for Hasher<'_> {
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        self.0.update(buf);
+        Ok(buf.len())
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
 }
 
 /// Where decompressed NCAs wait, inside `PARTIAL`.
@@ -323,7 +443,7 @@ pub(crate) struct Writer<'a> {
 
 impl Writer<'_> {
     pub fn create_dir(&self, dir: &Path) -> io::Result<()> {
-        in_file(&dir.display().to_string(), fs::create_dir_all(self.root.join(dir)))
+        in_file(&dir.display().to_string(), timed(&CREATE, || fs::create_dir_all(self.root.join(dir))))
     }
 
     pub fn copy<S: Storage>(&mut self, src: &S, start: u64, len: u64, path: &Path) -> io::Result<()> {
@@ -331,7 +451,7 @@ impl Writer<'_> {
         let name = path.display().to_string();
         // One call that also tells if the file was already there; a stat first would be one more
         // round trip per file on storage that goes through a daemon.
-        let created = match OpenOptions::new().write(true).create_new(true).open(&file) {
+        let created = match timed(&CREATE, || OpenOptions::new().write(true).create_new(true).open(&file)) {
             Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {
                 self.stats.overwritten.push(path.into());
                 File::create(&file)
@@ -348,7 +468,7 @@ impl Writer<'_> {
             Err(e) if is_cancelled(&e) => return Err(e),
             copied => in_file(&name, copied)?,
         }
-        in_file(&name, close(out))?;
+        in_file(&name, timed(&CREATE, || close(out)))?;
         self.stats.files += 1;
         Ok(())
     }
@@ -414,11 +534,14 @@ pub(crate) fn open_ncas(input: &Input, keys: &mut Keys) -> io::Result<Vec<Nca>> 
         }
         let mut ncas = Vec::new();
         for e in entries {
-            if e.name.ends_with(".nca") {
-                ncas.push(Nca::open(Raw::File(e.data), keys)?);
-            } else if e.name.ends_with(".ncz") {
-                ncas.push(Nca::open(Raw::Ncz(Ncz::open(e.data)?), keys)?);
-            }
+            let raw = match e.name.get(e.name.len().saturating_sub(4)..) {
+                Some(".nca") => Raw::File(e.data),
+                Some(".ncz") => Raw::Ncz(Ncz::open(e.data)?),
+                _ => continue,
+            };
+            let mut nca = Nca::open(raw, keys)?;
+            nca.hash = e.name.split('.').next().and_then(|name| hex(name).ok()?.try_into().ok());
+            ncas.push(nca);
         }
         Ok(ncas)
     };
@@ -680,7 +803,7 @@ pub(crate) mod tests {
     }
 
     fn job(dir: &Path, base: &[u8]) -> Job {
-        Job { rom: nsp(dir, "base.nsp", &[base.to_vec()]), update: None, dlcs: vec![], out: dir.join("out"), merge_dlc: false, free_space: None }
+        Job { rom: nsp(dir, "base.nsp", &[base.to_vec()]), update: None, dlcs: vec![], out: dir.join("out"), merge_dlc: false, parts: Parts::default(), verify: false, free_space: None }
     }
 
     fn find(hay: &[u8], needle: &[u8]) -> usize {
@@ -819,7 +942,8 @@ pub(crate) mod tests {
     fn extracts_exefs_and_romfs() {
         let d = dir("base");
         let st = extract(&job(&d, &base_nca(&base_romfs())), &mut keys(), &mut |_, _| true).unwrap();
-        assert_eq!(st, Stats { files: 4, bytes: 8 + 4 + 4 + 11, ..Stats::default() });
+        assert_eq!(st, Stats { files: 4, bytes: 8 + 4 + 4 + 11, times: st.times, ..Stats::default() });
+        assert!(st.times.write > std::time::Duration::ZERO);
         assert_eq!(read(&d, "exefs/main"), b"MAINCODE");
         assert_eq!(read(&d, "exefs/main.npdm"), b"NPDM");
         assert_eq!(read(&d, "romfs/a.bin"), b"AAAA");
@@ -1039,6 +1163,113 @@ pub(crate) mod tests {
         let d = dir("solid-space");
         let e = error(&Job { free_space: Some(|_| Ok(Space { free: 0x9000, block: 1 })), ..ncz_job(&d, None) });
         assert!(e.contains("sem espaço"), "{e}");
+        assert_eq!(names_in_out(&d), ["mine.txt"]);
+    }
+
+    fn parts(exefs: bool, romfs: bool, folders: &[&str]) -> Parts {
+        Parts { exefs, romfs, folders: folders.iter().map(|f| f.to_string()).collect() }
+    }
+
+    /// Base with a.bin and sub/b.txt, update, and a DLC with one.bin and sub/b.txt.
+    fn full_job(d: &Path, parts: Parts) -> Job {
+        Job {
+            update: Some(nsp(d, "up.nsp", &[update_nca(BASE_ID)])),
+            dlcs: vec![nsp(d, "dlc.nsp", &[dlc_nca(BASE_ID + 0x1001, "one.bin")])],
+            parts,
+            ..job(d, &base_nca(&base_romfs()))
+        }
+    }
+
+    #[test]
+    fn only_the_chosen_parts_are_extracted() {
+        let cases: [(&str, Parts, &[&str]); 5] = [
+            ("parts-exefs", parts(true, false, &[]), &["exefs/main", "exefs/main.npdm"]),
+            ("parts-romfs", parts(false, true, &[]), &["dlc/0100000000002001/romfs/one.bin", "dlc/0100000000002001/romfs/sub/b.txt", "romfs/a.bin", "romfs/sub/b.txt"]),
+            ("parts-folder", parts(false, true, &["sub"]), &["dlc/0100000000002001/romfs/sub/b.txt", "romfs/sub/b.txt"]),
+            ("parts-root", parts(false, true, &["."]), &["dlc/0100000000002001/romfs/one.bin", "romfs/a.bin"]),
+            ("parts-both", parts(true, true, &["nada"]), &["exefs/main", "exefs/main.npdm"]),
+        ];
+        for (tag, parts, want) in cases {
+            let d = dir(tag);
+            let job = full_job(&d, parts);
+            let mut total = 0;
+            let st = extract(&job, &mut keys(), &mut |_, t| {
+                total = t;
+                true
+            })
+            .unwrap();
+            let mut files = Vec::new();
+            let mut left = vec![job.out.clone()];
+            while let Some(dir) = left.pop() {
+                for e in fs::read_dir(dir).unwrap().map(|e| e.unwrap().path()) {
+                    if e.is_dir() { left.push(e) } else { files.push(e.strip_prefix(&job.out).unwrap().to_str().unwrap().replace('\\', "/")) }
+                }
+            }
+            files.sort();
+            assert_eq!(files, want, "{tag}");
+            assert_eq!((st.files, st.bytes), (want.len() as u64, total), "{tag}");
+        }
+    }
+
+    #[test]
+    fn nothing_chosen_is_error() {
+        let d = dir("parts-none");
+        for p in [parts(false, false, &[]), parts(false, true, &["nada"])] {
+            assert!(error(&full_job(&d, p)).contains("nada para extrair"));
+        }
+        assert!(!d.join("out").exists());
+    }
+
+    #[test]
+    fn folders_of_game_and_dlcs_are_listed_together() {
+        let d = dir("folders");
+        let list = folders(&full_job(&d, Parts::default()), &mut keys()).unwrap();
+        assert_eq!(list, BTreeMap::from([(".".into(), 8), ("sub".into(), 22)]));
+        assert!(folders(&ncz_job(&d, None), &mut keys()).unwrap_err().to_string().contains("solid"));
+    }
+
+    /// An NSP whose NCA is named after its hash, or after another one.
+    fn hashed(d: &Path, name: &str, nca: &[u8], stored: Option<Vec<u8>>, right: bool) -> Input {
+        let mut hash = hexs(&Sha256::digest(nca)[..16]);
+        if !right {
+            hash.replace_range(..2, if hash.starts_with("00") { "11" } else { "00" });
+        }
+        let file = format!("{hash}.{}", if stored.is_some() { "ncz" } else { "nca" });
+        fs::write(d.join(name), build_pfs(b"PFS0", 0x18, &[(&file, stored.as_deref().unwrap_or(nca))])).unwrap();
+        Input::open(&d.join(name)).unwrap()
+    }
+
+    #[test]
+    fn verify_accepts_good_files_and_names_the_bad_one() {
+        let d = dir("verify");
+        let (base, update) = (big_base(), update_nca(BASE_ID));
+        let job = |update_is_right| Job {
+            rom: hashed(&d, "base.nsz", &base, Some(ncz(&base, None)), true),
+            update: Some(hashed(&d, "up.nsp", &update, None, update_is_right)),
+            verify: true,
+            ..job_with_mine(&d, &base_romfs())
+        };
+        let e = error(&job(false));
+        assert!(e.contains("up.nsp") && e.contains("não bate"), "{e}");
+        assert_eq!(names_in_out(&d), ["mine.txt"]);
+        let mut last = (0, 0);
+        extract(&job(true), &mut keys(), &mut |done, total| {
+            assert!(done >= last.0 && done <= total, "{last:?} -> {done}/{total}");
+            last = (done, total);
+            true
+        })
+        .unwrap();
+        assert_eq!(last.0, last.1);
+        assert_eq!(read(&d, "romfs/a.bin"), b"BBBB");
+    }
+
+    #[test]
+    fn verify_can_be_cancelled_and_needs_a_hash() {
+        let d = dir("verify-stop");
+        let base = big_base();
+        let hashed = Job { rom: hashed(&d, "hashed.nsp", &base, None, true), verify: true, ..job_with_mine(&d, &base_romfs()) };
+        assert!(is_cancelled(&extract(&hashed, &mut keys(), &mut |done, _| done == 0).unwrap_err()));
+        assert!(error(&Job { verify: true, ..job(&d, &base) }).contains("não traz o hash"));
         assert_eq!(names_in_out(&d), ["mine.txt"]);
     }
 

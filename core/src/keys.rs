@@ -139,7 +139,7 @@ fn parse_lines(text: &str, file: &str) -> io::Result<Vec<(usize, String, Vec<u8>
     Ok(out)
 }
 
-fn hex(s: &str) -> io::Result<Vec<u8>> {
+pub(crate) fn hex(s: &str) -> io::Result<Vec<u8>> {
     if !s.len().is_multiple_of(2) || !s.is_ascii() {
         return bad("hex inválido");
     }

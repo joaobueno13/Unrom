@@ -323,6 +323,8 @@ mod tests {
             dlcs: dlcs.iter().map(|n| input(n)).collect(),
             out: d.join("out"),
             merge_dlc: false,
+            parts: Default::default(),
+            verify: false,
             free_space: None,
         };
         extract(&job, &mut keys(), &mut |_, _| true).unwrap()

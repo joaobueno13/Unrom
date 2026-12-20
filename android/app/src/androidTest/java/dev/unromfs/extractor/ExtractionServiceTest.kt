@@ -53,6 +53,18 @@ class ExtractionServiceTest {
     }
 
     @Test
+    fun queueGoesOnAfterAFailure() {
+        val bad = request().copy(rom = input("ruim.nsp", "keys.txt"), title = "Ruim")
+        val good = request().copy(out = File(dir, "out2").path, title = "Bom")
+        assertTrue(ExtractionService.start(context, bad, good))
+        val end = finish() as State.QueueDone
+        assertEquals(listOf("Ruim", "Bom"), end.results.map { it.title })
+        assertTrue(end.results[0].error!!, "ruim.nsp" in end.results[0].error!!)
+        assertEquals(null, end.results[1].error)
+        assertEquals("AAAA", File(dir, "out2/romfs/a.bin").readText())
+    }
+
+    @Test
     fun cancelEndsCancelled() {
         val many = List(300) { input("dlc.bin") }
         ExtractionService.start(context, request(many, merge = true))

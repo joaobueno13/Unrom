@@ -1,3 +1,4 @@
+use crate::clock::{READ, timed};
 use std::{fs::File, io, path::Path, sync::Arc};
 
 pub fn bad<T>(msg: impl Into<String>) -> io::Result<T> {
@@ -69,7 +70,7 @@ impl Storage for SubFile {
 
     fn read_at(&self, pos: u64, buf: &mut [u8]) -> io::Result<()> {
         check_window(pos, buf.len() as u64, self.len)?;
-        read_exact_at(&self.file, self.offset + pos, buf)
+        timed(&READ, || read_exact_at(&self.file, self.offset + pos, buf))
     }
 }
 

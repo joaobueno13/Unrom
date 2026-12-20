@@ -51,8 +51,8 @@ class ExtractionService : Service() {
             NotificationChannel(CHANNEL, getString(R.string.channel_name), NotificationManager.IMPORTANCE_LOW),
         )
         show(State.Checking)
-        val request = Extraction.request
-        if (request == null) stopSelf() else scope.launch { run(request) }
+        val requests = Extraction.requests
+        if (requests.isEmpty()) stopSelf() else scope.launch { run(requests) }
         return START_NOT_STICKY
     }
 
@@ -64,23 +64,17 @@ class ExtractionService : Service() {
         stopSelf()
     }
 
-    private suspend fun run(request: Request) {
+    private suspend fun run(requests: List<Request>) {
         val lock = getSystemService(PowerManager::class.java)
             .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "unromfs:extraction")
         @Suppress("WakelockTimeout") // released below; a large game has no fixed time limit
         lock.acquire()
         val marker = RunMarker(filesDir)
-        marker.set(request.out)
-        var poll: Job? = null
         val end = try {
-            // Polled only from the native call on: before it, the counters are the previous run's.
-            extract(request) { poll = scope.launch { pollProgress() } }
+            if (requests.size == 1) runOne(requests.single(), null, marker) else runAll(requests, marker)
         } catch (_: CancellationException) {
             if (timedOut) State.Failed(getString(R.string.timed_out)) else State.Cancelled
-        } catch (e: Exception) {
-            State.Failed(e.message ?: getString(R.string.internal_error))
         } finally {
-            poll?.cancelAndJoin() // or a late update could replace the final notification
             marker.clear()
             lock.release()
         }
@@ -93,6 +87,33 @@ class ExtractionService : Service() {
         Extraction.publish(end)
     }
 
+    private suspend fun runAll(requests: List<Request>, marker: RunMarker): State {
+        val started = SystemClock.elapsedRealtime()
+        val results = requests.mapIndexed { i, request ->
+            Extraction.publish(State.Checking)
+            if (!timedOut && !Extraction.cancelRequested) show(State.Checking)
+            val end = runOne(request, getString(R.string.queue_position, i + 1, requests.size, request.title), marker)
+            Result(request.title, (end as? State.Failed)?.message)
+        }
+        return State.QueueDone(results, SystemClock.elapsedRealtime() - started)
+    }
+
+    /** Only a cancellation is thrown. */
+    private suspend fun runOne(request: Request, game: String?, marker: RunMarker): State {
+        marker.set(request.out)
+        var poll: Job? = null
+        return try {
+            // Polled only from the native call on: before it, the counters are the previous run's.
+            extract(request) { poll = scope.launch { pollProgress(game) } }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            State.Failed(e.message ?: getString(R.string.internal_error))
+        } finally {
+            poll?.cancelAndJoin() // or a late update could replace the final notification
+        }
+    }
+
     private fun extract(request: Request, onNativeStart: () -> Unit): State {
         val started = SystemClock.elapsedRealtime()
         val keys = KeyStore(filesDir)
@@ -100,7 +121,7 @@ class ExtractionService : Service() {
         val title = keys.title
         val uris = listOfNotNull(request.rom, request.update) + request.dlcs
         val names = uris.map(::displayName)
-        val files = open(uris, names)
+        val files = openInputs(uris, names)
         if (Extraction.cancelRequested) {
             files.forEach(ParcelFileDescriptor::close)
             throw CancellationException()
@@ -114,30 +135,15 @@ class ExtractionService : Service() {
             title,
             request.out,
             request.mergeDlc,
+            request.options.exefs,
+            request.options.romfs,
+            request.options.folders.toTypedArray(),
+            request.options.verify,
         )
         return State.Done(summary, SystemClock.elapsedRealtime() - started)
     }
 
-    private fun open(uris: List<Uri>, names: List<String>): List<ParcelFileDescriptor> {
-        val files = mutableListOf<ParcelFileDescriptor>()
-        try {
-            uris.zip(names).forEach { (uri, name) ->
-                val file = try {
-                    contentResolver.openFileDescriptor(uri, "r")
-                } catch (e: Exception) { // providers throw all sorts of things
-                    throw IOException(getString(R.string.cannot_open, name), e)
-                } ?: throw IOException(getString(R.string.cannot_open, name))
-                files += file
-                if (file.statSize < 0) throw IOException(getString(R.string.not_on_device, name))
-            }
-            return files
-        } catch (e: IOException) {
-            files.forEach(ParcelFileDescriptor::close)
-            throw e
-        }
-    }
-
-    private suspend fun CoroutineScope.pollProgress() {
+    private suspend fun CoroutineScope.pollProgress(game: String?) {
         val speed = SpeedMeter()
         while (isActive) {
             delay(500)
@@ -149,7 +155,7 @@ class ExtractionService : Service() {
             }
             val (done, total) = Native.progress()
             if (total == 0L || !Extraction.state.value.active) continue
-            val state = State.Running(done, total, speed.sample(SystemClock.elapsedRealtime(), done))
+            val state = State.Running(done, total, speed.sample(SystemClock.elapsedRealtime(), done), game)
             Extraction.publish(state)
             if (isActive && !timedOut) show(state)
         }
@@ -170,11 +176,12 @@ class ExtractionService : Service() {
             .setAutoCancel(!state.active)
         when (state) {
             is State.Running -> {
-                builder.setContentTitle(getString(R.string.extracting))
+                builder.setContentTitle(state.game ?: getString(R.string.extracting))
                     .setContentText(progressText(state))
                     .setProgress(100, percent(state), false)
             }
             is State.Done -> builder.setContentTitle(getString(R.string.done))
+            is State.QueueDone -> builder.setContentTitle(getString(R.string.done)).setContentText(queueText(state))
             State.Cancelled -> builder.setContentTitle(getString(R.string.cancelled))
             is State.Failed -> builder.setContentTitle(getString(R.string.failed)).setContentText(state.message)
             State.Cancelling -> builder.setContentTitle(getString(R.string.cancelling)).setProgress(0, 0, true)
@@ -193,8 +200,8 @@ class ExtractionService : Service() {
 
     companion object {
         /** False if an extraction is already going. */
-        fun start(context: Context, request: Request): Boolean {
-            if (!Extraction.begin(request)) return false
+        fun start(context: Context, vararg requests: Request): Boolean {
+            if (!Extraction.begin(requests.toList())) return false
             try {
                 context.startForegroundService(Intent(context, ExtractionService::class.java))
             } catch (e: IllegalStateException) { // not allowed from the background
@@ -224,4 +231,29 @@ fun Context.displayName(uri: Uri): String {
         null
     }
     return name ?: uri.lastPathSegment ?: uri.toString()
+}
+
+/** Opens them for reading; all or none. */
+fun Context.openInputs(uris: List<Uri>, names: List<String>): List<ParcelFileDescriptor> {
+    val files = mutableListOf<ParcelFileDescriptor>()
+    try {
+        uris.zip(names).forEach { (uri, name) ->
+            val file = try {
+                contentResolver.openFileDescriptor(uri, "r")
+            } catch (e: Exception) { // providers throw all sorts of things
+                throw IOException(getString(R.string.cannot_open, name), e)
+            } ?: throw IOException(getString(R.string.cannot_open, name))
+            files += file
+            if (file.statSize < 0) throw IOException(getString(R.string.not_on_device, name))
+        }
+        return files
+    } catch (e: IOException) {
+        files.forEach(ParcelFileDescriptor::close)
+        throw e
+    }
+}
+
+fun Context.queueText(state: State.QueueDone): String {
+    val good = state.results.count { it.error == null }
+    return getString(R.string.queue_result, good, state.results.size)
 }

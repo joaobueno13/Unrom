@@ -11,6 +11,18 @@ data class Request(
     val dlcs: List<Uri>,
     val out: String,
     val mergeDlc: Boolean,
+    val options: Options = Options(),
+    /** Shown when there are several. */
+    val title: String = "",
+)
+
+data class Options(
+    val exefs: Boolean = true,
+    val romfs: Boolean = true,
+    /** Names of [Folder]s; empty means all. */
+    val folders: Set<String> = emptySet(),
+    /** Check the files against their hashes first. */
+    val verify: Boolean = false,
 )
 
 sealed interface State {
@@ -22,7 +34,8 @@ sealed interface State {
         override val active get() = true
     }
 
-    data class Running(val done: Long, val total: Long, val bytesPerSecond: Long) : State {
+    /** [game] says which one it is, when there are several. */
+    data class Running(val done: Long, val total: Long, val bytesPerSecond: Long, val game: String? = null) : State {
         override val active get() = true
     }
 
@@ -33,17 +46,24 @@ sealed interface State {
 
     data class Done(val summary: Summary, val millis: Long) : State
 
+    /** The end of several games; each one may have worked or not. */
+    data class QueueDone(val results: List<Result>, val millis: Long) : State
+
     data object Cancelled : State
 
     data class Failed(val message: String) : State
 }
+
+/** [error] is null if it worked. */
+data class Result(val title: String, val error: String?)
 
 /** The one extraction of this process. The service drives it; the screen only watches. */
 object Extraction {
     private val mutableState = MutableStateFlow<State>(State.Idle)
     val state: StateFlow<State> = mutableState.asStateFlow()
 
-    internal var request: Request? = null
+    /** One after the other. */
+    internal var requests: List<Request> = emptyList()
         private set
 
     @Volatile
@@ -52,9 +72,9 @@ object Extraction {
 
     /** Reserves the process for [new]; false if an extraction is already going. */
     @Synchronized
-    internal fun begin(new: Request): Boolean {
+    internal fun begin(new: List<Request>): Boolean {
         if (state.value.active) return false
-        request = new
+        requests = new
         cancelRequested = false
         mutableState.value = State.Checking
         return true

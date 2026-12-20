@@ -1,4 +1,4 @@
-use unromfs_core::{container, extract::{self, Input, Job}, io::Storage, io::SubFile, keys::Keys, scan};
+use unromfs_core::{container, extract::{self, Input, Job, Parts}, io::Storage, io::SubFile, keys::Keys, scan};
 use std::{path::{Path, PathBuf}, process::ExitCode, time::Instant};
 
 const USAGE: &str = "uso:
@@ -6,7 +6,8 @@ const USAGE: &str = "uso:
   unromfs-cli keys <prod.keys> [title.keys]
   unromfs-cli scan <pasta|arquivo> --keys <prod.keys> [--title-keys <title.keys>]
   unromfs-cli extract <rom.nsp|xci|nsz|xcz> <saida> --keys <prod.keys> [--title-keys <title.keys>]
-           [--update <update.nsp>] [--dlc <dlc.nsp>]... [--merge-dlc]";
+           [--update <update.nsp>] [--dlc <dlc.nsp>]... [--merge-dlc]
+           [--no-exefs] [--no-romfs] [--folder <pasta do romfs, ou . para os arquivos soltos>]... [--verify]";
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -77,6 +78,8 @@ fn run_extract(a: ExtractArgs) -> std::io::Result<()> {
         dlcs: a.dlcs.iter().map(|p| Input::open(p)).collect::<Result<_, _>>()?,
         out: a.out,
         merge_dlc: a.merge_dlc,
+        parts: a.parts,
+        verify: a.verify,
         free_space: None,
     };
     let t = Instant::now();
@@ -90,6 +93,8 @@ fn run_extract(a: ExtractArgs) -> std::io::Result<()> {
     let secs = t.elapsed().as_secs_f64();
     let mb = st.bytes as f64 / 1048576.0;
     println!("{} arquivos, {mb:.1} MiB em {secs:.1}s ({:.0} MiB/s)", st.files, mb / secs.max(0.001));
+    let t = st.times;
+    println!("ler {:.1?}, decifrar {:.1?}, gravar {:.1?}, criar arquivos {:.1?}", t.read, t.decode, t.write, t.create);
     Ok(())
 }
 
@@ -113,34 +118,43 @@ struct ExtractArgs {
     dlcs: Vec<PathBuf>,
     out: PathBuf,
     merge_dlc: bool,
+    parts: Parts,
+    verify: bool,
     prod: PathBuf,
     title: Option<PathBuf>,
 }
 
 fn parse_extract(args: &[String]) -> Result<ExtractArgs, String> {
     let (mut prod, mut title, mut update) = (None, None, None);
-    let (mut dlcs, mut paths, mut merge_dlc) = (Vec::new(), Vec::new(), false);
+    let (mut dlcs, mut paths, mut merge_dlc, mut verify) = (Vec::new(), Vec::new(), false, false);
+    let mut parts = Parts::default();
     let mut it = args.iter();
     while let Some(arg) = it.next() {
         let slot = match arg.as_str() {
-            "--merge-dlc" => {
-                merge_dlc = true;
+            "--merge-dlc" | "--verify" | "--no-exefs" | "--no-romfs" => {
+                match arg.as_str() {
+                    "--merge-dlc" => merge_dlc = true,
+                    "--verify" => verify = true,
+                    "--no-exefs" => parts.exefs = false,
+                    _ => parts.romfs = false,
+                }
                 continue;
             }
             "--keys" => Some(&mut prod),
             "--title-keys" => Some(&mut title),
             "--update" => Some(&mut update),
-            "--dlc" => None,
+            "--dlc" | "--folder" => None,
             a if a.starts_with("--") => return Err(format!("opção desconhecida: {a}")),
             _ => {
                 paths.push(PathBuf::from(arg));
                 continue;
             }
         };
-        let value = it.next().filter(|v| !v.starts_with("--")).ok_or_else(|| format!("{arg} precisa de um arquivo"))?;
+        let value = it.next().filter(|v| !v.starts_with("--")).ok_or_else(|| format!("{arg} precisa de um valor"))?;
         match slot {
             Some(s) if s.is_some() => return Err(format!("{arg} repetido")),
             Some(s) => *s = Some(PathBuf::from(value)),
+            None if arg == "--folder" => parts.folders.push(value.clone()),
             None => dlcs.push(PathBuf::from(value)),
         }
     }
@@ -152,7 +166,7 @@ fn parse_extract(args: &[String]) -> Result<ExtractArgs, String> {
         return Err(format!("argumento a mais: {}", extra.display()));
     }
     let prod = prod.ok_or("faltou --keys prod.keys")?;
-    Ok(ExtractArgs { rom, update, dlcs, out, merge_dlc, prod, title })
+    Ok(ExtractArgs { rom, update, dlcs, out, merge_dlc, parts, verify, prod, title })
 }
 
 #[cfg(test)]
@@ -169,12 +183,13 @@ mod tests {
 
     #[test]
     fn parses_all_flags() {
-        let a = parse("g.nsp out --keys p.keys --title-keys t.keys --update u.nsp --dlc b.nsp --dlc a.nsp --merge-dlc").unwrap();
+        let a = parse("g.nsp out --keys p.keys --title-keys t.keys --update u.nsp --dlc b.nsp --dlc a.nsp --merge-dlc --no-exefs --folder Model --folder . --verify").unwrap();
         assert_eq!((a.rom, a.out), ("g.nsp".into(), "out".into()));
         assert_eq!((a.prod, a.title), ("p.keys".into(), Some("t.keys".into())));
         assert_eq!(a.update, Some("u.nsp".into()));
         assert_eq!(a.dlcs, [PathBuf::from("b.nsp"), "a.nsp".into()]);
-        assert!(a.merge_dlc);
+        assert!(a.merge_dlc && a.verify && !a.parts.exefs && a.parts.romfs);
+        assert_eq!(a.parts.folders, ["Model", "."]);
 
         let a = parse("--keys p.keys g.xci out").unwrap();
         assert!(a.title.is_none() && a.update.is_none() && a.dlcs.is_empty() && !a.merge_dlc);

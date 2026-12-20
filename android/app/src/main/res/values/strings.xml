@@ -28,7 +28,7 @@
     <string name="game_folder_hint">acha sozinho a ROM, o update e as DLCs; ou escolha cada um abaixo</string>
     <string name="scanning">Procurando jogos…</string>
     <string name="no_games">nenhum jogo .nsp, .xci, .nsz ou .xcz nesta pasta nem nas pastas dentro dela</string>
-    <string name="which_game">Qual jogo?</string>
+    <string name="which_game">Quais jogos?</string>
     <string name="no_base">falta a ROM base</string>
     <string name="with_update">update v%1$d</string>
     <plurals name="with_dlcs">
@@ -36,8 +36,36 @@
         <item quantity="many">%1$d arquivos de DLC</item>
         <item quantity="other">%1$d arquivos de DLC</item>
     </plurals>
+    <string name="all_games">Todos os jogos</string>
+    <string name="use">Usar</string>
+    <plurals name="queue">
+        <item quantity="one">Fila com %1$d jogo</item>
+        <item quantity="many">Fila com %1$d jogos, cada um na sua pasta</item>
+        <item quantity="other">Fila com %1$d jogos, cada um na sua pasta</item>
+    </plurals>
+    <string name="queue_position">Jogo %1$d de %2$d · %3$s</string>
+    <string name="queue_result">%1$d de %2$d jogos extraídos</string>
+    <string name="queue_good">%1$s: pronto</string>
+    <string name="queue_bad">%1$s: falhou</string>
+    <string name="more_options">Mais opções</string>
+    <string name="more_options_changed">Mais opções (alteradas)</string>
+    <string name="fewer_options">Menos opções</string>
+    <string name="extract_exefs">Extrair exefs (o código do jogo)</string>
+    <string name="extract_romfs">Extrair romfs (os arquivos do jogo e das DLCs)</string>
+    <string name="romfs_folders">Pastas do romfs</string>
+    <string name="all_folders">Todas as pastas</string>
+    <string name="root_files">Arquivos soltos</string>
+    <string name="listing_folders">Lendo as pastas do jogo…</string>
+    <plurals name="some_folders">
+        <item quantity="one">só %1$d escolhida</item>
+        <item quantity="many">só %1$d escolhidas</item>
+        <item quantity="other">só %1$d escolhidas</item>
+    </plurals>
+    <string name="verify">Conferir se o dump está perfeito (mais lento)</string>
+    <string name="times">Onde o tempo foi: ler %1$.1f s, decifrar %2$.1f s, gravar %3$.1f s, criar arquivos %4$.1f s. Ler e gravar andam juntos.</string>
+    <string name="copy_result">Copiar resultado</string>
     <string name="copy_error">Copiar erro</string>
-    <string name="copied">Erro copiado</string>
+    <string name="copied">Copiado</string>
     <string name="rom">ROM base</string>
     <string name="rom_hint">arquivo .nsp, .xci, .nsz ou .xcz</string>
     <string name="update">Update</string>

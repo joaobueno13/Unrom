@@ -8,6 +8,11 @@ class Summary(
     val bundledUpdate: Boolean,
     /** Output paths that appeared more than once; the last one was kept. */
     val overwritten: Array<String>,
+    /** Milliseconds in each step; reading and writing overlap. */
+    val readMs: Long = 0,
+    val decodeMs: Long = 0,
+    val writeMs: Long = 0,
+    val createMs: Long = 0,
 )
 
 /** A game found by [Native.scan]. The files are full paths. */
@@ -27,6 +32,12 @@ class Scan(
     /** Files that could not be read, each with the reason. */
     val failed: Array<String>,
 )
+
+/** A first-level folder of a RomFS. */
+class Folder(val name: String, val size: Long)
+
+/** Name of the [Folder] that stands for the files outside any folder. */
+const val ROOT_FILES = "."
 
 object Native {
     init {
@@ -57,7 +68,16 @@ object Native {
         title: String?,
         out: String,
         mergeDlc: Boolean,
+        exefs: Boolean,
+        romfs: Boolean,
+        /** First-level folders of the RomFS to extract; empty means all. */
+        folders: Array<String>,
+        verify: Boolean,
     ): Summary
+
+    /** What [extract] could be told to pick; the arguments are the same. */
+    @JvmStatic
+    external fun folders(fds: IntArray, names: Array<String>, hasUpdate: Boolean, prod: String, title: String?): Array<Folder>
 
     /** Bytes written and total; the total is 0 while the inputs are being checked. */
     @JvmStatic

@@ -30,9 +30,11 @@ class NativeTest {
     private fun open(file: File) =
         ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY).detachFd()
 
-    private fun extract(files: List<File>, update: Boolean = false, merge: Boolean = false, prod: String = keys) =
+    private fun extract(files: List<File>, update: Boolean = false, merge: Boolean = false, prod: String = keys,
+        folders: Array<String> = emptyArray(), verify: Boolean = false) =
         Native.extract(
             files.map(::open).toIntArray(), files.map { it.name }.toTypedArray(), update, prod, null, out.path, merge,
+            true, true, folders, verify,
         )
 
     private fun text(path: String) = File(out, path).readText()
@@ -66,6 +68,23 @@ class NativeTest {
         assertEquals("NEWCODE!", text("exefs/main"))
         assertEquals("BBBB", text("romfs/a.bin"))
         assertEquals(setOf("exefs", "romfs"), out.list()!!.toSet())
+    }
+
+    @Test
+    fun foldersAreListedAndPicked() {
+        val files = listOf(input("base.bin"), input("dlc.bin"))
+        val fds = files.map(::open).toIntArray()
+        val found = Native.folders(fds, files.map { it.name }.toTypedArray(), false, keys, null)
+        assertEquals(listOf(ROOT_FILES to 8L, "sub" to 22L), found.map { it.name to it.size })
+        extract(files, folders = arrayOf("sub"))
+        assertEquals(listOf("sub"), File(out, "romfs").list()!!.toList())
+        assertEquals("hello world", text("romfs/sub/b.txt"))
+    }
+
+    @Test
+    fun verifyNeedsHashesInTheNames() {
+        val e = assertThrows(IOException::class.java) { extract(listOf(input("base.bin")), verify = true) }
+        assertTrue(e.message!!, "hash" in e.message!!)
     }
 
     @Test
@@ -126,7 +145,7 @@ class NativeTest {
         val files = listOf(input("base.bin"), input("dlc.bin"))
         val fds = files.map(::open)
         assertThrows(IOException::class.java) {
-            Native.extract(fds.toIntArray(), files.map { it.name }.toTypedArray(), false, "lixo", null, out.path, false)
+            Native.extract(fds.toIntArray(), files.map { it.name }.toTypedArray(), false, "lixo", null, out.path, false, true, true, emptyArray(), false)
         }
         fds.zip(files).forEach { (fd, file) ->
             val target = try { Os.readlink("/proc/self/fd/$fd") } catch (_: ErrnoException) { null }

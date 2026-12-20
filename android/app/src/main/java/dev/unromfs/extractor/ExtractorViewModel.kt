@@ -3,7 +3,9 @@ package dev.unromfs.extractor
 import android.app.Application
 import android.net.Uri
 import android.os.Environment
+import android.os.ParcelFileDescriptor
 import android.provider.DocumentsContract
+import androidx.annotation.StringRes
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import java.io.File
@@ -30,6 +32,9 @@ data class Selection(
     val dlcs: List<Picked> = emptyList(),
     val out: String? = null,
     val mergeDlc: Boolean = false,
+    val options: Options = Options(),
+    /** Several games, one after the other; the files above are then empty. */
+    val queue: List<Game> = emptyList(),
 )
 
 /** Everything the screen shows. */
@@ -39,21 +44,48 @@ data class Ui(
     val selection: Selection,
     val state: State,
     val error: String?,
-    val scanning: Boolean = false,
+    /** What is keeping the screen waiting. */
+    @param:StringRes val busy: Int? = null,
     /** The scanned folder has several; the user picks one. */
     val games: List<Game> = emptyList(),
+    /** Folders of the chosen game, for the user to pick from. */
+    val folders: List<Folder> = emptyList(),
 )
 
-/** The scanned game as a selection; the output and the merge option stay. */
+/** The name, or else the name of a file. */
+val Game.title: String
+    get() = name ?: (rom ?: update ?: dlcs.firstOrNull())?.let { File(it).name }.orEmpty()
+
+/** Other files have other folders. */
+private fun Selection.allFolders() = copy(options = options.copy(folders = emptySet()))
+
+/** The scanned game as a selection; the output and the other options stay. */
 fun Selection.with(game: Game, picked: (String) -> Picked): Selection = copy(
     game = game,
     rom = game.rom?.let(picked),
     update = game.update?.let(picked),
     dlcs = sortDlcs(game.dlcs.map(picked)),
-)
+    queue = emptyList(),
+).allFolders()
+
+/** Several games; the output and the other options stay. */
+fun Selection.with(games: List<Game>): Selection =
+    copy(game = null, rom = null, update = null, dlcs = emptyList(), queue = games).allFolders()
+
+/** One for each game; none if something is missing. */
+fun Selection.requests(picked: (String) -> Picked): List<Request> {
+    val out = out ?: return emptyList()
+    if (queue.isEmpty()) {
+        val rom = rom ?: return emptyList()
+        return listOf(Request(rom.uri, update?.uri, dlcs.map { it.uri }, out, mergeDlc, options))
+    }
+    return queue.zip(queueFolders(queue.map { it.title })).flatMap { (game, folder) ->
+        with(game, picked).copy(out = "$out/$folder").requests(picked).map { it.copy(title = game.title) }
+    }
+}
 
 fun canExtract(hasProd: Boolean, s: Selection, state: State): Boolean =
-    hasProd && s.rom != null && s.out != null && !state.active
+    hasProd && (s.rom != null || s.queue.isNotEmpty()) && s.out != null && (s.options.exefs || s.options.romfs) && !state.active
 
 /** They come in the order they were tapped, and when merging the last DLC wins. */
 fun sortDlcs(dlcs: List<Picked>): List<Picked> = dlcs.sortedWith(compareBy(String.CASE_INSENSITIVE_ORDER) { it.name })
@@ -110,12 +142,12 @@ class ExtractorViewModel(private val app: Application) : AndroidViewModel(app) {
 
     /** Finds the files of a game by itself. */
     fun pickFolder(dir: File) {
-        local.update { it.copy(scanning = true, error = null) }
+        local.update { it.copy(busy = R.string.scanning, error = null) }
         viewModelScope.launch(Dispatchers.IO) {
             val found = try {
                 scan(dir.path)
             } catch (e: IOException) {
-                local.update { it.copy(scanning = false, error = e.message ?: app.getString(R.string.internal_error)) }
+                local.update { it.copy(busy = null, error = e.message ?: app.getString(R.string.internal_error)) }
                 return@launch
             }
             val failed = found.failed.take(MAX_FAILED).joinToString("\n").ifEmpty { null }
@@ -123,7 +155,7 @@ class ExtractorViewModel(private val app: Application) : AndroidViewModel(app) {
             val only = found.games.singleOrNull { it.rom != null }
             local.update {
                 it.copy(
-                    scanning = false,
+                    busy = null,
                     error = error,
                     games = if (only == null) found.games.toList() else emptyList(),
                     selection = if (only == null) it.selection else it.selection.with(only, ::pickedFile),
@@ -132,7 +164,41 @@ class ExtractorViewModel(private val app: Application) : AndroidViewModel(app) {
         }
     }
 
-    fun pickGame(game: Game) = local.update { it.copy(games = emptyList(), selection = it.selection.with(game, ::pickedFile)) }
+    /** One game, or several for the queue. */
+    fun pickGames(games: List<Game>) = local.update {
+        val s = it.selection
+        it.copy(games = emptyList(), selection = games.singleOrNull()?.let { g -> s.with(g, ::pickedFile) } ?: s.with(games))
+    }
+
+    fun clearQueue() = select { copy(queue = emptyList()) }
+
+    /** Lists what [pickFolders] can be given. */
+    fun listFolders() {
+        val s = local.value.selection
+        val rom = s.rom ?: return
+        local.update { it.copy(busy = R.string.listing_folders, error = null) }
+        viewModelScope.launch(Dispatchers.IO) {
+            val result = runCatching {
+                val prod = keys.prod ?: throw IOException(app.getString(R.string.missing_prod_keys))
+                val inputs = listOfNotNull(rom, s.update) + s.dlcs
+                val names = inputs.map { it.name }
+                val fds = app.openInputs(inputs.map { it.uri }, names).map(ParcelFileDescriptor::detachFd).toIntArray()
+                Native.folders(fds, names.toTypedArray(), s.update != null, prod, keys.title).toList()
+            }
+            val error = result.exceptionOrNull()?.let { it.message ?: app.getString(R.string.internal_error) }
+            local.update { it.copy(busy = null, error = error, folders = result.getOrDefault(emptyList())) }
+        }
+    }
+
+    /** All of them is the same as none: no filter. */
+    fun pickFolders(names: Set<String>) = local.update {
+        val chosen = if (names.size == it.folders.size) emptySet() else names
+        it.copy(folders = emptyList(), selection = it.selection.run { copy(options = options.copy(folders = chosen)) })
+    }
+
+    fun closeFolders() = local.update { it.copy(folders = emptyList()) }
+
+    fun setOptions(new: Options) = select { copy(options = new) }
 
     fun closeGames() = local.update { it.copy(games = emptyList()) }
 
@@ -156,18 +222,18 @@ class ExtractorViewModel(private val app: Application) : AndroidViewModel(app) {
     fun pickRom(uri: Uri) {
         viewModelScope.launch(Dispatchers.IO) {
             val rom = Picked(uri, app.displayName(uri))
-            select { copy(rom = rom, game = null) }
+            select { copy(rom = rom, game = null).allFolders() }
             describe(rom)
         }
     }
 
-    fun pickUpdate(uri: Uri) = pick(listOf(uri)) { copy(update = it.first()) }
+    fun pickUpdate(uri: Uri) = pick(listOf(uri)) { copy(update = it.first()).allFolders() }
 
-    fun clearUpdate() = select { copy(update = null) }
+    fun clearUpdate() = select { copy(update = null).allFolders() }
 
-    fun pickDlcs(uris: List<Uri>) = pick(uris) { copy(dlcs = sortDlcs(it)) }
+    fun pickDlcs(uris: List<Uri>) = pick(uris) { copy(dlcs = sortDlcs(it)).allFolders() }
 
-    fun clearDlcs() = select { copy(dlcs = emptyList()) }
+    fun clearDlcs() = select { copy(dlcs = emptyList()).allFolders() }
 
     fun setMergeDlc(merge: Boolean) = select { copy(mergeDlc = merge) }
 
@@ -193,10 +259,9 @@ class ExtractorViewModel(private val app: Application) : AndroidViewModel(app) {
         local.update { it.copy(selection = it.selection.change(), error = null) }
 
     fun extract() {
-        val s = local.value.selection
-        val rom = s.rom ?: return
-        val out = s.out ?: return
+        val requests = local.value.selection.requests(::pickedFile)
+        if (requests.isEmpty()) return
         local.update { it.copy(error = null) }
-        ExtractionService.start(app, Request(rom.uri, s.update?.uri, s.dlcs.map { it.uri }, out, s.mergeDlc))
+        ExtractionService.start(app, *requests.toTypedArray())
     }
 }

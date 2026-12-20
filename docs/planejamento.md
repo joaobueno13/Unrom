@@ -36,16 +36,18 @@ Medido no PC com 264 MiB: NSP 285 MiB/s, NSZ em blocos 165 MiB/s, NSZ *solid* 10
 
 ## 1.3: controle e desempenho
 
-- [ ] **Medir no celular antes de otimizar:** leitura, criptografia e gravação em separado. A gravação em outra thread, da 1.0.0, só foi medida no PC.
-- [ ] **Escolher o que extrair:** só `exefs`, só `romfs` ou algumas pastas.
-- [ ] **Conferir os hashes do jogo**, opcional e desligado por padrão, porque deixa a extração mais lenta.
-- [ ] **Fila de jogos**, um depois do outro.
+Código pronto em 19/12/2026. Falta rodar no celular.
+
+- [ ] **Medir no celular antes de otimizar.** O app já mostra, no fim, o tempo de ler, decifrar, gravar e criar arquivos; falta rodar e comparar. A gravação em outra thread, da 1.0.0, só foi medida no PC.
+- [x] **Escolher o que extrair:** só `exefs`, só `romfs` ou algumas pastas.
+- [x] **Conferir os hashes do jogo**, opcional e desligado por padrão, porque deixa a extração mais lenta.
+- [x] **Fila de jogos**, um depois do outro.
 
 ## Visual, aos poucos
 
 Entra junto com as versões acima, sem atrasar nenhuma:
 
-- [ ] Cores do próprio Android e tema escuro revisado.
+- [x] Cores do próprio Android e tema escuro sem clarão ao abrir.
 - [ ] Inglês, além do português.
 - [ ] Letras grandes sem quebrar a tela.
 

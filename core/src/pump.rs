@@ -1,4 +1,5 @@
 //! Copies bytes from a `Storage` to a writer, reading and writing at the same time.
+use crate::clock::{SOURCE, WRITE, timed};
 use crate::io::Storage;
 use std::io::{self, Write};
 use std::{sync::mpsc, thread};
@@ -21,8 +22,8 @@ pub(crate) fn pump<S: Storage, W: Write + Send>(
     if len <= chunk as u64 {
         let n = len as usize;
         if n > 0 {
-            src.read_at(start, &mut first[..n])?;
-            out.write_all(&first[..n])?;
+            timed(&SOURCE, || src.read_at(start, &mut first[..n]))?;
+            timed(&WRITE, || out.write_all(&first[..n]))?;
             step(len)?;
         }
         return Ok(());
@@ -36,7 +37,7 @@ pub(crate) fn pump<S: Storage, W: Write + Send>(
         // `Builder` reports a thread the system refuses to start; `Scope::spawn` would panic.
         let writer = thread::Builder::new().name("unromfs-escrita".into()).spawn_scoped(scope, move || {
             for (buf, n) in full_rx {
-                out.write_all(&buf[..n])?;
+                timed(&WRITE, || out.write_all(&buf[..n]))?;
                 if free_tx.send(buf).is_err() {
                     break;
                 }
@@ -49,7 +50,7 @@ pub(crate) fn pump<S: Storage, W: Write + Send>(
         while done < len {
             let Some(buf) = cur.take() else { break };
             let n = (len - done).min(chunk as u64) as usize;
-            if let Err(e) = src.read_at(start + done, &mut buf[..n]) {
+            if let Err(e) = timed(&SOURCE, || src.read_at(start + done, &mut buf[..n])) {
                 read = Err(e);
                 break;
             }

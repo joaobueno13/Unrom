@@ -21,6 +21,8 @@ pub struct Nca {
     key: Result<[u8; 16], String>,
     pub content_type: u8,
     pub program_id: u64,
+    /// Start of the SHA-256 of the whole file, which is also its name; `None` if it has another one.
+    pub hash: Option<[u8; 16]>,
 }
 
 impl Nca {
@@ -59,6 +61,7 @@ impl Nca {
         Ok(Self {
             content_type: hdr[0x205],
             program_id: u64le(&hdr, 0x210),
+            hash: None,
             raw,
             hdr,
             key,

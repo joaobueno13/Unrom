@@ -2,6 +2,7 @@
 use crate::extract::{Writer, add_blocks};
 use crate::io::{Storage, bad, check_window, safe_name, u32le, u64le};
 use std::{
+    collections::BTreeMap,
     io,
     path::{Path, PathBuf},
 };
@@ -75,6 +76,26 @@ impl<S: Storage> RomFs<S> {
         Ok(Self { data: r, dirs, files })
     }
 
+    /// Folders at the first level and the bytes in each; `ROOT` stands for the files outside them.
+    pub fn folders(&self) -> BTreeMap<String, u64> {
+        let mut folders = BTreeMap::new();
+        for (path, _, size) in &self.files {
+            *folders.entry(folder(path).to_owned()).or_default() += size;
+        }
+        folders
+    }
+
+    /// Leaves out what is not in one of these `folders`.
+    pub fn keep(&mut self, folders: &[String]) {
+        let wanted = |path: &Path| folders.iter().any(|f| f == folder(path));
+        self.files.retain(|f| wanted(&f.0));
+        // `x` makes it the folder of a file inside `d`.
+        self.dirs.retain(|d| d.as_os_str().is_empty() || wanted(&d.join("x")));
+        if self.files.is_empty() {
+            self.dirs.clear();
+        }
+    }
+
     /// Bytes in all files, each one rounded up to `block`.
     pub fn size(&self, block: u64) -> u64 {
         self.files.iter().fold(0, |sum, f| add_blocks(sum, f.2, block))
@@ -104,6 +125,18 @@ impl<S: Storage> RomFs<S> {
             w.copy(&self.data, *start, *size, &dir.join(path))?;
         }
         Ok(())
+    }
+}
+
+/// Not a valid name for a folder, so it cannot be confused with one.
+pub const ROOT: &str = ".";
+
+/// First-level folder of a file.
+fn folder(file: &Path) -> &str {
+    let mut parts = file.iter();
+    match (parts.next().and_then(|f| f.to_str()), parts.next()) {
+        (Some(folder), Some(_)) => folder,
+        _ => ROOT,
     }
 }
 

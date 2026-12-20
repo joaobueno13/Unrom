@@ -1,6 +1,6 @@
 //! JNI bridge for `dev.unromfs.extractor.Native`.
 #![cfg(unix)]
-use unromfs_core::extract::{self, Input, Job, Space};
+use unromfs_core::extract::{self, Input, Job, Parts, Space};
 use unromfs_core::{io::SubFile, keys::Keys, scan};
 use jni::errors::ErrorPolicy;
 use jni::objects::{JClass, JIntArray, JLongArray, JObject, JObjectArray, JString, JValue};
@@ -103,29 +103,24 @@ pub extern "system" fn Java_dev_unromfs_extractor_Native_extract<'l>(
     title: JString<'l>,
     out: JString<'l>,
     merge_dlc: jboolean,
+    exefs: jboolean,
+    romfs: jboolean,
+    folders: JObjectArray<'l, JString<'l>>,
+    verify: jboolean,
 ) -> JObject<'l> {
     env.with_env(|env| -> Result<JObject<'l>, Error> {
         // First of all, so that every descriptor is closed whatever happens next.
         let files = own_files(env, &fds)?;
 
         let _running = Running::start()?;
-        let mut inputs = Vec::new();
-        for (i, file) in files.into_iter().enumerate() {
-            let name = names.get_element(env, i)?.try_to_string(env)?;
-            inputs.push(Input { name, file: SubFile::from_file(file)? });
+        let mut job = new_job(env, files, &names, has_update)?;
+        job.out = out.try_to_string(env)?.into();
+        job.merge_dlc = merge_dlc;
+        job.parts = Parts { exefs, romfs, folders: vec![] };
+        for i in 0..folders.len(env)? {
+            job.parts.folders.push(folders.get_element(env, i)?.try_to_string(env)?);
         }
-        let mut inputs = inputs.into_iter();
-        let Some(rom) = inputs.next() else {
-            return Err(io::Error::other("erro interno").into());
-        };
-        let job = Job {
-            rom,
-            update: if has_update { inputs.next() } else { None },
-            dlcs: inputs.collect(),
-            out: out.try_to_string(env)?.into(),
-            merge_dlc,
-            free_space: Some(free_space),
-        };
+        job.verify = verify;
         let mut keys = load_keys(env, &prod, &title)?;
         let stats = extract::extract(&job, &mut keys, &mut |done, total| {
             DONE.store(done, Relaxed);
@@ -134,16 +129,76 @@ pub extern "system" fn Java_dev_unromfs_extractor_Native_extract<'l>(
         })?;
 
         let overwritten = strings(env, stats.overwritten.iter().map(|p| p.to_string_lossy()))?;
+        let ms = |t: std::time::Duration| JValue::Long(t.as_millis() as jlong);
         Ok(env.new_object(
             jni_str!("dev/unromfs/extractor/Summary"),
-            jni_sig!("(JJZ[Ljava/lang/String;)V"),
+            jni_sig!("(JJZ[Ljava/lang/String;JJJJ)V"),
             &[
                 JValue::Long(stats.files as jlong),
                 JValue::Long(stats.bytes as jlong),
                 JValue::Bool(stats.bundled_update),
                 JValue::Object(&overwritten),
+                ms(stats.times.read),
+                ms(stats.times.decode),
+                ms(stats.times.write),
+                ms(stats.times.create),
             ],
         )?)
+    })
+    .resolve::<Throw>()
+}
+
+/// The ROM, the update if there is one, then the DLCs. Everything else is left at its default.
+fn new_job(env: &mut Env, files: Vec<File>, names: &JObjectArray<JString>, has_update: bool) -> Result<Job, Error> {
+    let mut inputs = Vec::new();
+    for (i, file) in files.into_iter().enumerate() {
+        let name = names.get_element(env, i)?.try_to_string(env)?;
+        inputs.push(Input { name, file: SubFile::from_file(file)? });
+    }
+    let mut inputs = inputs.into_iter();
+    let Some(rom) = inputs.next() else {
+        return Err(io::Error::other("erro interno").into());
+    };
+    Ok(Job {
+        rom,
+        update: if has_update { inputs.next() } else { None },
+        dlcs: inputs.collect(),
+        out: Default::default(),
+        merge_dlc: false,
+        parts: Parts::default(),
+        verify: false,
+        free_space: Some(free_space),
+    })
+}
+
+/// First-level folders of the RomFS these files make.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_dev_unromfs_extractor_Native_folders<'l>(
+    mut env: EnvUnowned<'l>,
+    _class: JClass<'l>,
+    fds: JIntArray<'l>,
+    names: JObjectArray<'l, JString<'l>>,
+    has_update: jboolean,
+    prod: JString<'l>,
+    title: JString<'l>,
+) -> JObject<'l> {
+    env.with_env(|env| -> Result<JObject<'l>, Error> {
+        let files = own_files(env, &fds)?;
+        let job = new_job(env, files, &names, has_update)?;
+        let folders = extract::folders(&job, &mut load_keys(env, &prod, &title)?)?;
+        let list = env.new_object_array(folders.len() as i32, jni_str!("dev/unromfs/extractor/Folder"), JObject::null())?;
+        for (i, (name, size)) in folders.iter().enumerate() {
+            let name = JString::new(env, name)?;
+            let folder = env.new_object(
+                jni_str!("dev/unromfs/extractor/Folder"),
+                jni_sig!("(Ljava/lang/String;J)V"),
+                &[JValue::Object(&name), JValue::Long(*size as jlong)],
+            )?;
+            list.set_element(env, i, &folder)?;
+            env.delete_local_ref(name); // the local reference table is small
+            env.delete_local_ref(folder);
+        }
+        Ok(list.into())
     })
     .resolve::<Throw>()
 }
