@@ -6,6 +6,8 @@ import android.os.Environment
 import android.provider.DocumentsContract
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import java.io.File
+import java.io.IOException
 import java.io.InputStream
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -16,9 +18,13 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
+private const val MAX_FAILED = 5
+
 data class Picked(val uri: Uri, val name: String)
 
 data class Selection(
+    /** For the name and the icon only; what is extracted is below. */
+    val game: Game? = null,
     val rom: Picked? = null,
     val update: Picked? = null,
     val dlcs: List<Picked> = emptyList(),
@@ -33,6 +39,17 @@ data class Ui(
     val selection: Selection,
     val state: State,
     val error: String?,
+    val scanning: Boolean = false,
+    /** The scanned folder has several; the user picks one. */
+    val games: List<Game> = emptyList(),
+)
+
+/** The scanned game as a selection; the output and the merge option stay. */
+fun Selection.with(game: Game, picked: (String) -> Picked): Selection = copy(
+    game = game,
+    rom = game.rom?.let(picked),
+    update = game.update?.let(picked),
+    dlcs = sortDlcs(game.dlcs.map(picked)),
 )
 
 fun canExtract(hasProd: Boolean, s: Selection, state: State): Boolean =
@@ -73,19 +90,72 @@ class ExtractorViewModel(private val app: Application) : AndroidViewModel(app) {
         viewModelScope.launch(Dispatchers.IO) {
             val error = try {
                 app.contentResolver.openInputStream(uri)?.use(import)
-                    ?: throw java.io.IOException(app.getString(R.string.cannot_open, app.displayName(uri)))
+                    ?: throw IOException(app.getString(R.string.cannot_open, app.displayName(uri)))
                 null
             } catch (e: Exception) { // providers throw all sorts of things
                 e.message ?: app.getString(R.string.internal_error)
             }
             refreshKeys(error)
+            val s = local.value.selection
+            if (s.game == null) s.rom?.let(::describe) // chosen before the keys
         }
     }
 
     private fun refreshKeys(error: String?) =
         local.update { it.copy(hasProd = keys.prod != null, hasTitle = keys.title != null, error = error) }
 
-    fun pickRom(uri: Uri) = pick(listOf(uri)) { copy(rom = it.first()) }
+    /** Finds the files of a game by itself. */
+    fun pickFolder(dir: File) {
+        local.update { it.copy(scanning = true, error = null) }
+        viewModelScope.launch(Dispatchers.IO) {
+            val found = try {
+                scan(dir.path)
+            } catch (e: IOException) {
+                local.update { it.copy(scanning = false, error = e.message ?: app.getString(R.string.internal_error)) }
+                return@launch
+            }
+            val failed = found.failed.take(MAX_FAILED).joinToString("\n").ifEmpty { null }
+            val error = if (found.games.isEmpty()) listOfNotNull(app.getString(R.string.no_games), failed).joinToString("\n") else failed
+            val only = found.games.singleOrNull { it.rom != null }
+            local.update {
+                it.copy(
+                    scanning = false,
+                    error = error,
+                    games = if (only == null) found.games.toList() else emptyList(),
+                    selection = if (only == null) it.selection else it.selection.with(only, ::pickedFile),
+                )
+            }
+        }
+    }
+
+    fun pickGame(game: Game) = local.update { it.copy(games = emptyList(), selection = it.selection.with(game, ::pickedFile)) }
+
+    fun closeGames() = local.update { it.copy(games = emptyList()) }
+
+    private fun pickedFile(path: String) = File(path).let { Picked(Uri.fromFile(it), it.name) }
+
+    private fun scan(path: String): Scan =
+        Native.scan(path, keys.prod ?: throw IOException(app.getString(R.string.missing_prod_keys)), keys.title)
+
+    /** Name and icon of a ROM picked by hand. Only for show, so failing is not an error. */
+    private fun describe(rom: Picked) {
+        val path = rom.uri.path ?: return
+        val game = try {
+            scan(path).games.firstOrNull { it.rom == path }
+        } catch (_: IOException) {
+            null
+        }
+        // Another one may have been picked meanwhile.
+        local.update { if (it.selection.rom == rom) it.copy(selection = it.selection.copy(game = game)) else it }
+    }
+
+    fun pickRom(uri: Uri) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val rom = Picked(uri, app.displayName(uri))
+            select { copy(rom = rom, game = null) }
+            describe(rom)
+        }
+    }
 
     fun pickUpdate(uri: Uri) = pick(listOf(uri)) { copy(update = it.first()) }
 

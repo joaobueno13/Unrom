@@ -23,7 +23,7 @@ Precisa de Android 11 ou mais novo, em aparelho de 64 bits (`arm64-v8a`).
 ## Usar
 
 1. Escolha `prod.keys` e, se o jogo precisar, `title.keys`. Elas ficam guardadas só dentro do app.
-2. Escolha a **ROM base**. **Update** e **DLCs** são opcionais.
+2. Toque em **Pasta do jogo** e use a pasta onde estão os arquivos. O app acha a ROM, o update mais novo e as DLCs, e mostra o nome e o ícone do jogo. Se preferir, escolha cada arquivo à mão; só a **ROM base** é obrigatória.
 3. Em **Saída**, crie ou escolha uma subpasta.
 4. Toque em **Extrair**. Pode apagar a tela ou sair do app; o progresso fica na notificação.
 
@@ -37,19 +37,20 @@ Enquanto extrai, tudo fica em `unromfs-incompleto/`, e só vai para o lugar fina
 ## Limites
 
 - Não abre `.nsz` nem `.xcz`.
-- Não extrai jogos com romfs comprimido ou esparso; nesses casos mostra um erro.
+- Algumas ROMs (romfs esparso) vêm sem os trechos que o update substitui. Elas só extraem junto com o update; sem ele, o app avisa.
+- Romfs comprimido e esparso foram testados só com arquivos artificiais, feitos a partir da documentação do formato.
+- Procura jogos na pasta escolhida e nas que estão direto dentro dela, não mais fundo.
 - Não confere os hashes do jogo: um dump com defeito pode gerar arquivos com defeito.
 
 ## Próximas versões
 
-A ideia é fazer mais jogos funcionarem (1.1), abrir `.nsz` e `.xcz` (1.2) e dar mais controle sobre a extração (1.3). É uma intenção, não uma promessa; os detalhes estão no [planejamento](docs/planejamento.md).
+A ideia é abrir `.nsz` e `.xcz` (1.2) e dar mais controle sobre a extração (1.3). É uma intenção, não uma promessa; os detalhes estão no [planejamento](docs/planejamento.md).
 
 ## Relatar erros
 
 Abra uma *issue* no GitHub com:
 
-- a mensagem de erro completa, ou um print dela;
-- o modelo do aparelho e a versão do Android;
+- o texto do botão **Copiar erro**, que já traz a mensagem, a versão do app, o aparelho e a versão do Android, sem as suas pastas;
 - o formato do arquivo (`.nsp` ou `.xci`) e se usou update ou DLCs.
 
 **Nunca envie** keys, ROMs, arquivos extraídos dos jogos ou links para eles.
@@ -88,7 +89,7 @@ android\gradlew.bat -p android assembleRelease
 ```
 
 ```powershell
-& "$env:ANDROID_HOME\build-tools\36.0.0\apksigner.bat" sign --ks "$HOME\unromfs-release.jks" --out unromfs-1.0.0.apk android\app\build\outputs\apk\release\app-release-unsigned.apk
+& "$env:ANDROID_HOME\build-tools\36.0.0\apksigner.bat" sign --ks "$HOME\unromfs-release.jks" --out unromfs-1.1.0.apk android\app\build\outputs\apk\release\app-release-unsigned.apk
 ```
 
 ## Aviso legal

@@ -61,6 +61,18 @@ class NativeTest {
     }
 
     @Test
+    fun scanFindsTheFiles() {
+        val files = listOf("base", "update", "dlc").map { input("$it.nsp", asset("$it.bin")) }
+        input("ruim.nsp", ByteArray(10))
+        val found = Native.scan(dir.path, keys, null)
+        val game = found.games.single()
+        assertEquals(files.map { it.path }, listOf(game.rom, game.update) + game.dlcs)
+        assertEquals(listOf(null, null), listOf(game.name, game.icon))
+        assertTrue(found.failed.single().startsWith("ruim.nsp: "))
+        assertThrows(IOException::class.java) { Native.scan(dir.path, "lixo", null) }
+    }
+
+    @Test
     fun cancelThrowsCancellation() {
         val stop = AtomicBoolean()
         val started = CountDownLatch(1)

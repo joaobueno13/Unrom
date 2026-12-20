@@ -1,9 +1,8 @@
 //! Orchestrates extraction of a game's ExeFS and RomFS.
-use crate::bktr::Patched;
 use crate::container;
 use crate::io::{Storage, SubFile, bad, safe_name, u32le};
 use crate::keys::Keys;
-use crate::nca::{FS_PFS0, FS_ROMFS, Nca, PROGRAM, PUBLIC_DATA, Section};
+use crate::nca::{FS_PFS0, FS_ROMFS, Nca, PROGRAM, PUBLIC_DATA, View};
 use crate::pfs::{Entry, read_pfs0};
 use crate::pump::pump;
 use crate::romfs::RomFs;
@@ -77,18 +76,18 @@ pub fn extract(job: &Job, keys: &mut Keys, progress: &mut dyn FnMut(u64, u64) ->
     }
 
     let (base, has_update) = in_file(&job.rom.name, base_program(open_ncas(&job.rom, keys)?))?;
-    let base_romfs = in_file(&job.rom.name, base.section(FS_ROMFS))?;
+    let base_has_romfs = in_file(&job.rom.name, base.has_section(FS_ROMFS))?;
     let mut game = Game::default();
     if let Some(p) = &job.update {
         let ncas = open_ncas(p, keys)?;
-        game = in_file(&p.name, open_update(ncas, &base, base_romfs.is_some()))?;
+        game = in_file(&p.name, open_update(ncas, &base, base_has_romfs))?;
     }
     // Whatever the update does not bring comes from the base.
     if game.exefs.is_none() {
         game.exefs = in_file(&job.rom.name, open_exefs(&base))?;
     }
-    if game.romfs.is_none() && game.patched.is_none() {
-        game.romfs = in_file(&job.rom.name, base_romfs.map(RomFs::open).transpose())?;
+    if game.romfs.is_none() {
+        game.romfs = in_file(&job.rom.name, open_romfs(&base))?;
     }
     let mut dlcs = Vec::new();
     for p in &job.dlcs {
@@ -144,24 +143,23 @@ pub fn extract(job: &Job, keys: &mut Keys, progress: &mut dyn FnMut(u64, u64) ->
 /// Bytes in all files, each one rounded up to `block`.
 // shortcut: when merging, files and folders shared by DLCs count more than once, so a nearly full
 // card may be refused; count unique paths if that happens to someone.
-fn size(game: &Game, dlcs: &[(u64, RomFs<Section>)], block: u64) -> u64 {
+fn size(game: &Game, dlcs: &[(u64, RomFs<View>)], block: u64) -> u64 {
     let exefs = game.exefs.iter().flatten().fold(0, |sum, f| add_blocks(sum, f.data.len(), block));
-    let game = [exefs, game.patched.as_ref().map_or(0, |r| r.size(block)), game.romfs.as_ref().map_or(0, |r| r.size(block))];
-    game.into_iter().chain(dlcs.iter().map(|d| d.1.size(block))).fold(0, u64::saturating_add)
+    let romfs = game.romfs.iter().chain(dlcs.iter().map(|d| &d.1));
+    romfs.map(|r| r.size(block)).fold(exefs, u64::saturating_add)
 }
 
 pub(crate) fn add_blocks(sum: u64, len: u64, block: u64) -> u64 {
     sum.saturating_add(len.div_ceil(block).saturating_mul(block))
 }
 
-fn dirs(game: &Game, dlcs: &[(u64, RomFs<Section>)]) -> u64 {
+fn dirs(game: &Game, dlcs: &[(u64, RomFs<View>)]) -> u64 {
     game.exefs.is_some() as u64
-        + game.patched.as_ref().map_or(0, RomFs::dirs)
         + game.romfs.as_ref().map_or(0, RomFs::dirs)
         + dlcs.iter().map(|d| d.1.dirs()).sum::<u64>()
 }
 
-fn write_all(w: &mut Writer, game: &Game, dlcs: &[(u64, RomFs<Section>)], merge_dlc: bool) -> io::Result<()> {
+fn write_all(w: &mut Writer, game: &Game, dlcs: &[(u64, RomFs<View>)], merge_dlc: bool) -> io::Result<()> {
     w.report()?;
     w.create_dir(Path::new(""))?;
     let romfs = Path::new("romfs");
@@ -171,9 +169,6 @@ fn write_all(w: &mut Writer, game: &Game, dlcs: &[(u64, RomFs<Section>)], merge_
         for f in files {
             w.copy(&f.data, 0, f.data.len(), &dir.join(&f.name))?;
         }
-    }
-    if let Some(r) = &game.patched {
-        r.extract(romfs, w)?;
     }
     if let Some(r) = &game.romfs {
         r.extract(romfs, w)?;
@@ -305,7 +300,7 @@ fn in_file<T>(name: &str, r: io::Result<T>) -> io::Result<T> {
 }
 
 /// Every NCA in an NSP/XCI; title keys from its tickets are added to `keys`.
-fn open_ncas(input: &Input, keys: &mut Keys) -> io::Result<Vec<Nca>> {
+pub(crate) fn open_ncas(input: &Input, keys: &mut Keys) -> io::Result<Vec<Nca>> {
     let mut open = || {
         let entries = container::open(&input.file)?;
         for t in entries.iter().filter(|e| e.name.ends_with(".tik")) {
@@ -330,15 +325,14 @@ fn base_program(ncas: Vec<Nca>) -> io::Result<(Nca, bool)> {
     Ok((base, has_update))
 }
 
-/// What to write for the game itself; at most one of `romfs` and `patched` is set.
+/// What to write for the game itself.
 #[derive(Default)]
 struct Game {
-    exefs: Option<Vec<Entry<Section>>>,
-    romfs: Option<RomFs<Section>>,
-    patched: Option<RomFs<Patched>>,
+    exefs: Option<Vec<Entry<View>>>,
+    romfs: Option<RomFs<View>>,
 }
 
-fn open_exefs(nca: &Nca) -> io::Result<Option<Vec<Entry<Section>>>> {
+fn open_exefs(nca: &Nca) -> io::Result<Option<Vec<Entry<View>>>> {
     let Some(s) = nca.section(FS_PFS0)? else {
         return Ok(None);
     };
@@ -349,33 +343,36 @@ fn open_exefs(nca: &Nca) -> io::Result<Option<Vec<Entry<Section>>>> {
     Ok(Some(files))
 }
 
+pub(crate) fn open_romfs(nca: &Nca) -> io::Result<Option<RomFs<View>>> {
+    nca.section(FS_ROMFS)?.map(RomFs::open).transpose()
+}
+
 fn open_update(ncas: Vec<Nca>, base: &Nca, base_has_romfs: bool) -> io::Result<Game> {
     let id = base.program_id;
     let programs = ncas.into_iter().filter(|n| n.content_type == PROGRAM && n.program_id == id);
     let Some(u) = programs.max_by_key(Nca::is_patch) else {
         return bad(format!("update é de outro jogo (esperado {id:016x})"));
     };
-    let patched = u.patched_romfs(base)?.map(RomFs::open).transpose()?;
-    let romfs = match patched {
-        Some(_) => None,
-        None => u.section(FS_ROMFS)?.map(RomFs::open).transpose()?,
+    let romfs = match u.patched_romfs(base)? {
+        Some(patched) => Some(RomFs::open(patched)?),
+        None => match open_romfs(&u)? {
+            // An update patches the base's RomFS; a full one means the base was passed again.
+            Some(_) if base_has_romfs => return bad("não é um update (parece a ROM base)"),
+            own => own,
+        },
     };
-    // An update patches the base's RomFS; a full one means the base was passed again.
-    if romfs.is_some() && base_has_romfs {
-        return bad("não é um update (parece a ROM base)");
-    }
-    Ok(Game { exefs: open_exefs(&u)?, romfs, patched })
+    Ok(Game { exefs: open_exefs(&u)?, romfs })
 }
 
-fn open_dlcs(ncas: Vec<Nca>, base_id: u64) -> io::Result<Vec<(u64, RomFs<Section>)>> {
+fn open_dlcs(ncas: Vec<Nca>, base_id: u64) -> io::Result<Vec<(u64, RomFs<View>)>> {
     let mut out = Vec::new();
     for n in ncas.iter().filter(|n| n.content_type == PUBLIC_DATA) {
         // DLC ids are the game's id + 0x1000 + DLC number.
         if n.program_id.wrapping_sub(0x1000) & !0xFFF != base_id & !0xFFF {
             return bad(format!("DLC {:016x} é de outro jogo", n.program_id));
         }
-        if let Some(s) = n.section(FS_ROMFS)? {
-            out.push((n.program_id, RomFs::open(s)?));
+        if let Some(r) = open_romfs(n)? {
+            out.push((n.program_id, r));
         }
     }
     if out.is_empty() {
@@ -397,9 +394,9 @@ fn common_ticket(t: &SubFile) -> io::Result<Option<([u8; 16], [u8; 16])>> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
-    use crate::{bktr, romfs};
+    use crate::{bktr, compressed, romfs};
     use crate::crypto::{ctr_apply, ecb_enc, xts_enc};
     use crate::pfs::tests::{build as build_pfs, temp};
 
@@ -415,7 +412,7 @@ mod tests {
         format!("header_key = {}\nkey_area_key_application_00 = {}\n", hexs(&HK), hexs(&KAK))
     }
 
-    fn keys() -> Keys {
+    pub fn keys() -> Keys {
         Keys::parse(&prod_keys(), None).unwrap()
     }
 
@@ -425,11 +422,11 @@ mod tests {
         v
     }
 
-    const BASE_ID: u64 = 0x0100_0000_0000_1000;
+    pub const BASE_ID: u64 = 0x0100_0000_0000_1000;
 
     /// Plaintext section plus how to encrypt it: `ctrs` = (start, upper counter half) runs.
     /// The last run's counter is also the one stored in the FS header.
-    struct Sec {
+    pub struct Sec {
         fs: u8,
         enc: u8,
         off: u64,
@@ -437,20 +434,26 @@ mod tests {
         body: Vec<u8>,
         ctrs: Vec<(usize, u64)>,
         extra: Vec<(usize, Vec<u8>)>,
+        /// Left out of the file, as in a sparse base; multiples of 0x10.
+        hole: Option<(usize, usize)>,
     }
 
-    fn exefs_sec(main: &[u8]) -> Sec {
-        let body = build_pfs(b"PFS0", 0x18, &[("main", main), ("main.npdm", b"NPDM")]);
-        Sec { fs: FS_PFS0, enc: 3, off: 0, len: body.len() as u64, body, ctrs: vec![(0, 0x1122)], extra: vec![] }
+    pub fn exefs_sec(main: &[u8]) -> Sec {
+        pfs_sec(&[("main", main), ("main.npdm", b"NPDM")])
+    }
+
+    pub fn pfs_sec(files: &[(&str, &[u8])]) -> Sec {
+        let body = build_pfs(b"PFS0", 0x18, files);
+        Sec { fs: FS_PFS0, enc: 3, off: 0, len: body.len() as u64, body, ctrs: vec![(0, 0x1122)], extra: vec![], hole: None }
     }
 
     /// RomFS data sits 0x200 into the section, after the (fake) hash levels.
-    fn romfs_sec(romfs: &[u8]) -> Sec {
+    pub fn romfs_sec(romfs: &[u8]) -> Sec {
         let body = [&[0xEE; 0x200], romfs].concat();
-        Sec { fs: FS_ROMFS, enc: 3, off: 0x200, len: romfs.len() as u64, body, ctrs: vec![(0, 0x55)], extra: vec![] }
+        Sec { fs: FS_ROMFS, enc: 3, off: 0x200, len: romfs.len() as u64, body, ctrs: vec![(0, 0x55)], extra: vec![], hole: None }
     }
 
-    fn build_nca(content: u8, id: u64, secs: Vec<Sec>) -> Vec<u8> {
+    pub fn build_nca(content: u8, id: u64, secs: Vec<Sec>) -> Vec<u8> {
         let mut h = vec![0u8; 0xC00];
         h[0x200..0x204].copy_from_slice(b"NCA3");
         h[0x205] = content;
@@ -464,11 +467,28 @@ mod tests {
                 let to = s.ctrs.get(n + 1).map_or(body.len(), |c| c.0);
                 ctr_apply(&CK, ctr, (start + from) as u64, &mut body[from..to]);
             }
-            data.extend(body);
             let mut put = |at: usize, v: &[u8]| h[at..at + v.len()].copy_from_slice(v);
             put(0x240 + i * 0x10, &((start / 0x200) as u32).to_le_bytes());
-            put(0x244 + i * 0x10, &(((0xC00 + data.len()) / 0x200) as u32).to_le_bytes());
+            put(0x244 + i * 0x10, &(((start + body.len()) / 0x200) as u32).to_le_bytes());
             let f = 0x400 + i * 0x200;
+            if let Some((from, to)) = s.hole {
+                let entry = |virt: usize, phys: usize, hole: u32| {
+                    [&(virt as u64).to_le_bytes()[..], &(phys as u64).to_le_bytes(), &hole.to_le_bytes()].concat()
+                };
+                let entries = vec![entry(0, 0, 0), entry(from, 0, 1), entry(to, from, 0)];
+                let mut table = bktr::tests::table(&[(0, entries)], body.len() as u64);
+                body.drain(from..to);
+                let ctr = s.ctrs.last().unwrap().1 >> 32 << 32 | 3 << 16;
+                ctr_apply(&CK, ctr, (start + body.len()) as u64, &mut table);
+                put(f + 0x148, &(body.len() as u64).to_le_bytes());
+                put(f + 0x150, &(table.len() as u64).to_le_bytes());
+                put(f + 0x158, b"BKTR\x01\0\0\0\x03");
+                put(f + 0x168, &(start as u64).to_le_bytes());
+                put(f + 0x170, &[3, 0]);
+                body.extend(table);
+                body = pad(&body);
+            }
+            data.extend(body);
             let (hash, at) = if s.fs == FS_PFS0 { (2, 0x40) } else { (3, 0x90) };
             put(f + 2, &[s.fs, hash, s.enc]);
             if s.fs == FS_ROMFS {
@@ -486,14 +506,14 @@ mod tests {
     }
 
     /// Fresh folder for one test; `nsp` writes inputs there and `job` outputs to `out`.
-    fn dir(tag: &str) -> PathBuf {
+    pub fn dir(tag: &str) -> PathBuf {
         let d = std::env::temp_dir().join(format!("unromfs-extract-{}-{tag}", std::process::id()));
         let _ = fs::remove_dir_all(&d);
         fs::create_dir_all(&d).unwrap();
         d
     }
 
-    fn nsp(dir: &Path, name: &str, ncas: &[Vec<u8>]) -> Input {
+    pub fn nsp(dir: &Path, name: &str, ncas: &[Vec<u8>]) -> Input {
         let names: Vec<_> = (0..ncas.len()).map(|i| format!("{i}.nca")).collect();
         let files: Vec<_> = names.iter().map(String::as_str).zip(ncas.iter().map(Vec::as_slice)).collect();
         let path = dir.join(name);
@@ -501,11 +521,11 @@ mod tests {
         Input::open(&path).unwrap()
     }
 
-    fn base_nca(romfs: &[u8]) -> Vec<u8> {
+    pub fn base_nca(romfs: &[u8]) -> Vec<u8> {
         build_nca(PROGRAM, BASE_ID, vec![exefs_sec(b"MAINCODE"), romfs_sec(romfs)])
     }
 
-    fn base_romfs() -> Vec<u8> {
+    pub fn base_romfs() -> Vec<u8> {
         romfs::tests::build("a.bin", "sub")
     }
 
@@ -518,7 +538,7 @@ mod tests {
     }
 
     /// Update whose RomFS is the base's with a.bin changed from AAAA to BBBB.
-    fn update_nca(id: u64) -> Vec<u8> {
+    pub fn update_nca(id: u64) -> Vec<u8> {
         let romfs = base_romfs();
         let at = 0x200 + find(&romfs, b"AAAA") as u64;
         let len = romfs.len() as u64;
@@ -532,12 +552,13 @@ mod tests {
             body: img.body,
             ctrs: img.ctrs,
             extra: vec![(0x100, img.info)],
+            hole: None,
         };
         build_nca(PROGRAM, id, vec![exefs_sec(b"NEWCODE!"), romfs])
     }
 
     /// DLC with `file` plus a sub/b.txt that clashes with the base's.
-    fn dlc_nca(id: u64, file: &str) -> Vec<u8> {
+    pub fn dlc_nca(id: u64, file: &str) -> Vec<u8> {
         let mut romfs = romfs::tests::build(file, "sub");
         let at = find(&romfs, b"hello world");
         romfs[at..at + 11].copy_from_slice(b"HELLO WORLD");
@@ -552,21 +573,96 @@ mod tests {
         extract(job, &mut keys(), &mut |_, _| true).expect_err("job accepted").to_string()
     }
 
-    fn romfs_error(extra: (usize, Vec<u8>)) -> String {
-        let mut sec = romfs_sec(&romfs::tests::build("a", "s"));
-        sec.extra.push(extra);
-        let nca = Nca::open(temp(&build_nca(PROGRAM, BASE_ID, vec![sec])), &keys()).unwrap();
-        nca.section(FS_ROMFS).err().expect("section accepted").to_string()
+    /// The base without the 16 bytes that hold a.bin, which is what `update_nca` replaces.
+    fn sparse_base(hole: (usize, usize)) -> Vec<u8> {
+        let mut romfs = romfs_sec(&base_romfs());
+        // A secure value, so that the table's counter differs from the data's in both halves.
+        romfs.ctrs = vec![(0, 0xAB_0000_0055)];
+        romfs.hole = Some(hole);
+        build_nca(PROGRAM, BASE_ID, vec![exefs_sec(b"MAINCODE"), romfs])
+    }
+
+    fn a_bin() -> (usize, usize) {
+        let at = 0x200 + find(&base_romfs(), b"AAAA");
+        (at, at + 0x10)
+    }
+
+    /// `update_nca`, but bringing all 16 bytes of a.bin's block: a sparse base has none of them.
+    fn update_for_sparse() -> Vec<u8> {
+        let len = base_romfs().len() as u64;
+        let at = a_bin().0 as u64;
+        let relocs = [(0, 0, 0), (at, 0, 1), (at + 16, at + 16, 0)];
+        let img = bktr::tests::image(b"BBBB............", &[&relocs], &[&[(0, 7)]], 0x200 + len);
+        let extra = vec![(0x100, img.info)];
+        let romfs = Sec { fs: FS_ROMFS, enc: 4, off: 0x200, len, body: img.body, ctrs: img.ctrs, extra, hole: None };
+        build_nca(PROGRAM, BASE_ID, vec![exefs_sec(b"NEWCODE!"), romfs])
     }
 
     #[test]
-    fn sparse_section_is_error() {
-        assert!(romfs_error((0x170, vec![1, 0])).contains("esparsa"));
+    fn sparse_base_is_completed_by_the_update() {
+        let d = dir("sparse");
+        let update = Some(nsp(&d, "up.nsp", &[update_for_sparse()]));
+        extract(&Job { update, ..job(&d, &sparse_base(a_bin())) }, &mut keys(), &mut |_, _| true).unwrap();
+        assert_eq!(read(&d, "romfs/a.bin"), b"BBBB");
+        assert_eq!(read(&d, "romfs/sub/b.txt"), b"hello world");
     }
 
     #[test]
-    fn compressed_section_is_error() {
-        assert!(romfs_error((0x180, vec![1, 0, 0, 0, 0, 0, 0, 0])).contains("comprimida"));
+    fn sparse_base_alone_asks_for_the_update() {
+        let d = dir("sparse-alone");
+        let e = error(&job(&d, &sparse_base(a_bin())));
+        assert!(e.contains("base.nsp") && e.contains("update"), "{e}");
+        assert!(!d.join("out").exists());
+    }
+
+    #[test]
+    fn hole_that_the_update_does_not_fill_is_error() {
+        let d = dir("sparse-hole");
+        let b_txt = 0x200 + find(&base_romfs(), b"hello world");
+        let update = Some(nsp(&d, "up.nsp", &[update_for_sparse()]));
+        let e = error(&Job { update, ..job(&d, &sparse_base((b_txt, b_txt + 0x10))) });
+        assert!(e.contains("b.txt") && e.contains("ROM base"), "{e}");
+        assert_eq!(names_in_out(&d), [""; 0]);
+    }
+
+    /// A RomFS section whose data level is compressed.
+    fn compressed_sec(romfs: &[u8]) -> Sec {
+        let (body, info) = compressed::tests::pack(romfs, 0x40);
+        let mut sec = romfs_sec(&body);
+        sec.extra.push((0x178, info));
+        sec
+    }
+
+    #[test]
+    fn compressed_romfs_is_extracted() {
+        let d = dir("compressed");
+        let sizes = [5000, 3, 0, 70_000];
+        let nca = build_nca(PROGRAM, BASE_ID, vec![exefs_sec(b"MAINCODE"), compressed_sec(&romfs::tests::build_flat(&sizes))]);
+        extract(&job(&d, &nca), &mut keys(), &mut |_, _| true).unwrap();
+        for (i, &size) in sizes.iter().enumerate() {
+            assert_eq!(read(&d, &format!("romfs/f{i:05}.bin")), vec![i as u8; size]);
+        }
+    }
+
+    #[test]
+    fn compressed_update_is_applied_over_a_compressed_base() {
+        let d = dir("compressed-update");
+        let base = build_nca(PROGRAM, BASE_ID, vec![exefs_sec(b"MAINCODE"), compressed_sec(&base_romfs())]);
+        let mut new = base_romfs();
+        let at = find(&new, b"AAAA");
+        new[at..at + 4].copy_from_slice(b"CCCC");
+        let sec = compressed_sec(&new);
+        let body = pad(&sec.body);
+        let total = body.len() as u64;
+        // The first 0x100 bytes come from the base and the rest from the update.
+        let img = bktr::tests::image(&body[0x100..], &[&[(0, 0, 0), (0x100, 0, 1)]], &[&[(0, 7)]], total);
+        let extra = [sec.extra, vec![(0x100, img.info)]].concat();
+        let sec = Sec { enc: 4, body: img.body, ctrs: img.ctrs, extra, ..sec };
+        let update = Some(nsp(&d, "up.nsp", &[build_nca(PROGRAM, BASE_ID, vec![sec])]));
+        extract(&Job { update, ..job(&d, &base) }, &mut keys(), &mut |_, _| true).unwrap();
+        assert_eq!(read(&d, "romfs/a.bin"), b"CCCC");
+        assert_eq!(read(&d, "romfs/sub/b.txt"), b"hello world");
+        assert_eq!(read(&d, "exefs/main"), b"MAINCODE");
     }
 
     #[test]
@@ -675,11 +771,11 @@ mod tests {
         assert!(e.contains("dlc.nsp"), "{e}");
 
         let mut packed = garbage();
-        packed.extra.push((0x180, vec![1]));
+        packed.extra.push((0x180, vec![1])); // says it is compressed, but there is no table
         let nca = build_nca(PROGRAM, BASE_ID, vec![exefs_sec(b"NEWCODE!"), packed]);
         let update = Some(nsp(&d, "up.nsp", &[nca]));
         let e = error(&Job { update, ..job(&d, &base_nca(&base_romfs())) });
-        assert!(e.contains("up.nsp") && e.contains("comprimida"), "{e}");
+        assert!(e.contains("up.nsp") && e.contains("BKTR"), "{e}");
         assert!(!d.join("out").exists());
     }
 

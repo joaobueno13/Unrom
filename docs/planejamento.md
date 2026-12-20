@@ -10,10 +10,12 @@ Cada item ganha o próprio desenho em `docs/superpowers/specs/` e o próprio pla
 
 ## 1.1: mais jogos e menos toques
 
-- [ ] **Reconhecer os arquivos sozinho.** A pessoa escolhe uma pasta e o app separa ROM base, update e DLCs pelo conteúdo, não pelo nome do arquivo. Com mais de um jogo na pasta, ela escolhe qual. A escolha manual continua existindo.
-- [ ] **Mostrar nome e ícone do jogo** antes de extrair, lidos do próprio arquivo. O app já recusa update e DLC de outro jogo; isto deixa ver o engano antes de começar.
-- [ ] **Romfs comprimido e esparso.** Hoje param com erro.
-- [ ] **Botão "Copiar erro"**, com a mensagem, a versão do app, o modelo do aparelho e a versão do Android. Nunca inclui keys, nem caminhos de pastas.
+Código pronto em 19/12/2026. Romfs esparso e comprimido ainda esperam prova com jogo real.
+
+- [x] **Reconhecer os arquivos sozinho.** A pessoa escolhe uma pasta e o app separa ROM base, update e DLCs pelo conteúdo, não pelo nome do arquivo. Com mais de um jogo na pasta, ela escolhe qual. A escolha manual continua existindo.
+- [x] **Mostrar nome e ícone do jogo** antes de extrair, lidos do próprio arquivo. O app já recusa update e DLC de outro jogo; isto deixa ver o engano antes de começar.
+- [x] **Romfs comprimido e esparso.** O esparso precisa do update junto: os trechos que faltam na base só vêm nele.
+- [x] **Botão "Copiar erro"**, com a mensagem, a versão do app, o modelo do aparelho e a versão do Android. Nunca inclui keys, nem as pastas dos caminhos.
 
 Falta de jogo real para testar:
 

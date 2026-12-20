@@ -10,6 +10,24 @@ class Summary(
     val overwritten: Array<String>,
 )
 
+/** A game found by [Native.scan]. The files are full paths. */
+class Game(
+    val name: String?,
+    /** A JPEG, as it came in the file. */
+    val icon: ByteArray?,
+    val rom: String?,
+    /** May be the same file as [rom]. */
+    val update: String?,
+    val updateVersion: Long,
+    val dlcs: Array<String>,
+)
+
+class Scan(
+    val games: Array<Game>,
+    /** Files that could not be read, each with the reason. */
+    val failed: Array<String>,
+)
+
 object Native {
     init {
         System.loadLibrary("unromfs")
@@ -18,6 +36,13 @@ object Native {
     /** Throws [java.io.IOException] if the keys are malformed or cannot open any ROM. */
     @JvmStatic
     external fun checkKeys(prod: String, title: String?)
+
+    /**
+     * Looks for games in [path]: a file, or a folder and its direct subfolders.
+     * Throws [java.io.IOException] if the keys or the folder cannot be read.
+     */
+    @JvmStatic
+    external fun scan(path: String, prod: String, title: String?): Scan
 
     /**
      * Blocks until done. [fds] are the ROM, the update if [hasUpdate], then the DLCs; they are always

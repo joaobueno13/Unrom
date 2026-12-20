@@ -1,12 +1,18 @@
 package dev.unromfs.extractor
 
+import android.graphics.BitmapFactory
 import android.text.format.Formatter
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.verticalScroll
@@ -14,6 +20,7 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.ListItem
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
@@ -22,10 +29,13 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.pluralStringResource
@@ -37,8 +47,12 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import java.io.File
 
 private const val MAX_LISTED = 20
+
+/** The console's icons have 256; more than this is not an icon. */
+private const val MAX_ICON_SIDE = 1024
 
 /** What the screen can ask for; the defaults do nothing, for tests. */
 class Actions(
@@ -47,6 +61,9 @@ class Actions(
     val pickProd: () -> Unit = {},
     val pickTitle: () -> Unit = {},
     val removeTitle: () -> Unit = {},
+    val pickFolder: () -> Unit = {},
+    val pickGame: (Game) -> Unit = {},
+    val closeGames: () -> Unit = {},
     val pickRom: () -> Unit = {},
     val pickUpdate: () -> Unit = {},
     val clearUpdate: () -> Unit = {},
@@ -63,7 +80,8 @@ fun ExtractorScreen(ui: Ui, actions: Actions) {
     // Asked before anything is chosen: the system may restart the app when the access changes.
     var askAccess by rememberSaveable { mutableStateOf(!actions.hasStorageAccess()) }
     val s = ui.selection
-    val idle = !ui.state.active
+    val running = ui.state.active
+    val idle = !running && !ui.scanning
     fun withAccess(action: () -> Unit) = { if (actions.hasStorageAccess()) action() else askAccess = true }
 
     Scaffold { insets ->
@@ -90,6 +108,16 @@ fun ExtractorScreen(ui: Ui, actions: Actions) {
                 if (ui.hasTitle) saved else stringResource(R.string.optional), idle && ui.hasProd, actions.pickTitle,
                 actions.removeTitle.takeIf { ui.hasTitle },
             )
+            Choice(
+                "folder", stringResource(R.string.game_folder),
+                stringResource(if (ui.hasProd) R.string.game_folder_hint else R.string.missing_prod_keys),
+                idle && ui.hasProd, withAccess(actions.pickFolder),
+            )
+            if (ui.scanning) {
+                Text(stringResource(R.string.scanning), Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+                LinearProgressIndicator(Modifier.fillMaxWidth())
+            }
+            s.game?.let { GameCard(it) }
             Choice("rom", stringResource(R.string.rom), s.rom?.name ?: stringResource(R.string.rom_hint), idle, withAccess(actions.pickRom))
             Choice(
                 "update", stringResource(R.string.update),
@@ -114,12 +142,12 @@ fun ExtractorScreen(ui: Ui, actions: Actions) {
                 Checkbox(s.mergeDlc, onCheckedChange = null, enabled = idle)
                 Text(stringResource(R.string.merge_dlc))
             }
-            ui.error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
-            if (idle) {
+            ui.error?.let { ErrorText(it) }
+            if (!running) {
                 Button(
                     onClick = withAccess(actions.extract),
                     Modifier.fillMaxWidth().testTag("extract"),
-                    enabled = canExtract(ui.hasProd, s, ui.state),
+                    enabled = idle && canExtract(ui.hasProd, s, ui.state),
                 ) { Text(stringResource(R.string.extract)) }
             } else {
                 OutlinedButton(
@@ -131,6 +159,8 @@ fun ExtractorScreen(ui: Ui, actions: Actions) {
             Status(ui.state)
         }
     }
+
+    if (ui.games.isNotEmpty()) GameDialog(ui.games, actions)
 
     if (askAccess) {
         AlertDialog(
@@ -146,6 +176,69 @@ fun ExtractorScreen(ui: Ui, actions: Actions) {
             dismissButton = { TextButton({ askAccess = false }) { Text(stringResource(R.string.not_now)) } },
         )
     }
+}
+
+@Composable
+private fun GameCard(game: Game) {
+    Row(
+        Modifier.fillMaxWidth().testTag("game"),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        GameIcon(game)
+        Text(game.title, Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
+    }
+}
+
+/** Nothing if the game has no icon, or one that cannot be opened. */
+@Composable
+private fun GameIcon(game: Game) {
+    val icon = remember(game) { game.icon?.let(::decodeIcon) }
+    if (icon != null) Image(icon, contentDescription = null, Modifier.size(56.dp)) // the name is next to it
+}
+
+private fun decodeIcon(jpeg: ByteArray): ImageBitmap? {
+    val size = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+    BitmapFactory.decodeByteArray(jpeg, 0, jpeg.size, size)
+    if (size.outWidth !in 1..MAX_ICON_SIDE || size.outHeight !in 1..MAX_ICON_SIDE) return null
+    return BitmapFactory.decodeByteArray(jpeg, 0, jpeg.size)?.asImageBitmap()
+}
+
+/** The name, or else the name of a file. */
+private val Game.title: String
+    get() = name ?: (rom ?: update ?: dlcs.firstOrNull())?.let { File(it).name }.orEmpty()
+
+@Composable
+private fun GameDialog(games: List<Game>, actions: Actions) {
+    AlertDialog(
+        onDismissRequest = actions.closeGames,
+        title = { Text(stringResource(R.string.which_game)) },
+        text = {
+            LazyColumn {
+                items(games) { game ->
+                    val details = listOfNotNull(
+                        stringResource(R.string.no_base).takeIf { game.rom == null },
+                        stringResource(R.string.with_update, game.updateVersion).takeIf { game.update != null },
+                        pluralStringResource(R.plurals.with_dlcs, game.dlcs.size, game.dlcs.size).takeIf { game.dlcs.isNotEmpty() },
+                    )
+                    ListItem(
+                        headlineContent = { Text(game.title) },
+                        supportingContent = { if (details.isNotEmpty()) Text(details.joinToString(" · ")) },
+                        leadingContent = { GameIcon(game) },
+                        modifier = Modifier.clickable(enabled = game.rom != null, role = Role.Button) { actions.pickGame(game) },
+                    )
+                }
+            }
+        },
+        confirmButton = { TextButton(actions.closeGames) { Text(stringResource(R.string.cancel)) } },
+    )
+}
+
+@Composable
+private fun ErrorText(message: String) {
+    val context = LocalContext.current
+    Text(message, color = MaterialTheme.colorScheme.error)
+    OutlinedButton({ context.copyError(message) }, Modifier.testTag("copy-error")) { Text(stringResource(R.string.copy_error)) }
 }
 
 @Composable
@@ -215,7 +308,7 @@ private fun Status(state: State) {
                 Text(s.overwritten.take(MAX_LISTED).joinToString("\n"), style = MaterialTheme.typography.bodySmall)
             }
         }
-        is State.Failed -> Text(state.message, color = MaterialTheme.colorScheme.error)
+        is State.Failed -> ErrorText(state.message)
         State.Idle, State.Cancelled -> {}
     }
 }

@@ -41,15 +41,18 @@ import java.io.File
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
+/** What the browser is open to pick. */
+enum class Pick { FILE, FILES, FOLDER }
+
 /**
- * Picks files by path. The system picker leaves .nsp files out of the list on some phones; with
+ * Picks files or a folder by path. The system picker leaves .nsp files out of the list on some phones; with
  * all-files access the app can show the folder as it is. [folder] null shows the [volumes].
  */
 @Composable
 fun FileBrowser(
     volumes: List<Volume>,
     folder: File?,
-    multiple: Boolean,
+    pick: Pick,
     onFolder: (File?) -> Unit,
     onPick: (List<File>) -> Unit,
     onClose: () -> Unit,
@@ -78,15 +81,18 @@ fun FileBrowser(
                 // A new folder starts with a new list and scroll position.
                 key(folder) {
                     FolderList(
-                        folder, Modifier.weight(1f), chosen.takeIf { multiple }, onFolder,
-                        onFile = { file ->
-                            when {
-                                !multiple -> onPick(listOf(file))
-                                file.path in chosen -> chosen -= file.path
-                                else -> chosen += file.path
-                            }
+                        folder, Modifier.weight(1f), chosen.takeIf { pick == Pick.FILES }, onFolder,
+                        onFile = when (pick) {
+                            Pick.FILE -> { file -> onPick(listOf(file)) }
+                            Pick.FILES -> { file -> if (file.path in chosen) chosen -= file.path else chosen += file.path }
+                            Pick.FOLDER -> null
                         },
                     )
+                }
+            }
+            if (pick == Pick.FOLDER && folder != null) {
+                Button({ onPick(listOf(folder)) }, Modifier.fillMaxWidth().testTag("use")) {
+                    Text(stringResource(R.string.use_folder))
                 }
             }
             if (chosen.isNotEmpty()) {
@@ -98,14 +104,14 @@ fun FileBrowser(
     }
 }
 
-/** [chosen] null means that one tap picks the file. */
+/** [chosen] null means that one tap picks the file; [onFile] null, that files are only shown. */
 @Composable
 private fun FolderList(
     folder: File,
     modifier: Modifier,
     chosen: List<String>?,
     onFolder: (File) -> Unit,
-    onFile: (File) -> Unit,
+    onFile: ((File) -> Unit)?,
 ) {
     val context = LocalContext.current
     var loading by remember { mutableStateOf(true) }
@@ -135,6 +141,7 @@ private fun FolderList(
                     },
                     modifier = when {
                         entry.isDir -> Modifier.clickable { onFolder(file) }
+                        onFile == null -> Modifier
                         chosen != null -> Modifier.toggleable(checked, role = Role.Checkbox) { onFile(file) }
                         else -> Modifier.clickable { onFile(file) }
                     },

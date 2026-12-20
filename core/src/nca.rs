@@ -1,9 +1,10 @@
 //! NCA: XTS-encrypted header, content key (key area or title key), AES-CTR sections.
-use crate::bktr::Patched;
+use crate::bktr::{Patched, Sparse};
+use crate::compressed::Compressed;
 use crate::crypto::{ctr_apply, ecb_dec, xts_dec};
 use crate::io::{Storage, SubFile, bad, check_window, u32le, u64le};
 use crate::keys::Keys;
-use std::io;
+use std::{io, sync::Arc};
 
 pub const PROGRAM: u8 = 0;
 /// DLC contents.
@@ -65,12 +66,22 @@ impl Nca {
 
     /// First section of the given FS type, as a decrypted view of its data region
     /// (PFS0 for ExeFS, RomFS level of the IVFC tree for RomFS).
-    pub fn section(&self, fs_type: u8) -> io::Result<Option<Section>> {
-        match self.raw_section(fs_type)? {
-            Some(s) if s.fsh[4] == AES_CTR_EX => bad("seção de update precisa da ROM base"),
-            Some(s) => s.whole.slice(s.off, s.len).map(Some),
-            None => Ok(None),
+    pub fn section(&self, fs_type: u8) -> io::Result<Option<View>> {
+        let Some(s) = self.raw_section(fs_type)? else {
+            return Ok(None);
+        };
+        if s.fsh[4] == AES_CTR_EX {
+            return bad("seção de update precisa da ROM base");
         }
+        if s.whole.sparse.as_ref().is_some_and(|m| m.has_holes()) {
+            return bad("esta ROM vem sem os trechos que o update substitui; escolha também o update");
+        }
+        s.decompress(View::Section(s.whole.slice(s.off, s.len)?)).map(Some)
+    }
+
+    /// Whether there is a section of the given FS type; an error if it cannot be opened.
+    pub fn has_section(&self, fs_type: u8) -> io::Result<bool> {
+        Ok(self.raw_section(fs_type)?.is_some())
     }
 
     /// True for an update NCA, whose RomFS only makes sense on top of a base.
@@ -82,12 +93,13 @@ impl Nca {
     }
 
     /// This update's RomFS applied over `base`; `None` if the update does not patch it.
-    pub fn patched_romfs(&self, base: &Nca) -> io::Result<Option<Patched>> {
+    pub fn patched_romfs(&self, base: &Nca) -> io::Result<Option<View>> {
         let Some(s) = self.raw_section(FS_ROMFS)?.filter(|s| s.fsh[4] == AES_CTR_EX) else {
             return Ok(None);
         };
         let base = base.raw_section(FS_ROMFS)?.map(|b| b.whole);
-        Patched::new(s.whole, base, &s.fsh[0x100..0x140])?.slice(s.off, s.len).map(Some)
+        let patched = Patched::new(s.whole.clone(), base, &s.fsh[0x100..0x140])?;
+        s.decompress(View::Patched(patched.slice(s.off, s.len)?)).map(Some)
     }
 
     fn raw_section(&self, fs_type: u8) -> io::Result<Option<RawSection<'_>>> {
@@ -103,25 +115,27 @@ impl Nca {
                 (FS_ROMFS, 3) if &fsh[8..12] == b"IVFC" => (u64le(fsh, 0x90), u64le(fsh, 0x98)),
                 (_, h) => return bad(format!("seção {i}: hash type {h} não suportado")),
             };
-            if fsh[0x170..0x172] != [0, 0] {
-                return bad(format!("seção {i}: RomFS/ExeFS esparsa não suportada"));
-            }
-            if u64le(fsh, 0x180) != 0 {
-                return bad(format!("seção {i}: RomFS/ExeFS comprimida não suportada"));
-            }
             let key = match fsh[4] {
                 1 => None,
                 AES_CTR | AES_CTR_EX => Some(self.key.clone().or_else(bad)?),
                 e => return bad(format!("seção {i}: criptografia {e} não suportada")),
             };
-            check_window(start, end - start, self.raw.len())?;
-            let whole = Section {
-                raw: self.raw.clone(),
-                base: start,
-                len: end - start,
-                key,
-                ctr_upper: u64le(fsh, 0x140),
+            let section = |base, len, ctr_upper, sparse| Section { raw: self.raw.clone(), base, len, key, ctr_upper, sparse };
+            let ctr_upper = u64le(fsh, 0x140);
+            let sparse = match u16::from_le_bytes([fsh[0x170], fsh[0x171]]) {
+                0 => {
+                    check_window(start, end - start, self.raw.len())?;
+                    None
+                }
+                // `start` and `end` are virtual here; what is stored ends with the table.
+                generation => {
+                    let (at, stored) = (u64le(fsh, 0x168), u64le(fsh, 0x148).saturating_add(u64le(fsh, 0x150)));
+                    check_window(at, stored, self.raw.len())?;
+                    let body = section(at, stored, ctr_upper >> 32 << 32 | (generation as u64) << 16, None);
+                    Some(Arc::new(Sparse::new(&body, &fsh[0x148..0x168], start)?))
+                }
             };
+            let whole = section(start, end - start, ctr_upper, sparse);
             return Ok(Some(RawSection { whole, off, len, fsh }));
         }
         Ok(None)
@@ -136,6 +150,50 @@ struct RawSection<'a> {
     fsh: &'a [u8],
 }
 
+impl RawSection<'_> {
+    /// `level` is this section's data region; compression, if any, is the layer on top of it.
+    fn decompress(&self, level: View) -> io::Result<View> {
+        match u64le(self.fsh, 0x180) {
+            0 => Ok(level),
+            _ => Ok(View::Compressed(Compressed::new(level, &self.fsh[0x178..0x198])?)),
+        }
+    }
+}
+
+/// What the files of a section are read from.
+#[derive(Clone)]
+pub enum View {
+    Section(Section),
+    Patched(Patched),
+    Compressed(Compressed),
+}
+
+impl Storage for View {
+    fn len(&self) -> u64 {
+        match self {
+            Self::Section(s) => s.len(),
+            Self::Patched(s) => s.len(),
+            Self::Compressed(s) => s.len(),
+        }
+    }
+
+    fn slice(&self, offset: u64, len: u64) -> io::Result<Self> {
+        Ok(match self {
+            Self::Section(s) => Self::Section(s.slice(offset, len)?),
+            Self::Patched(s) => Self::Patched(s.slice(offset, len)?),
+            Self::Compressed(s) => Self::Compressed(s.slice(offset, len)?),
+        })
+    }
+
+    fn read_at(&self, pos: u64, buf: &mut [u8]) -> io::Result<()> {
+        match self {
+            Self::Section(s) => s.read_at(pos, buf),
+            Self::Patched(s) => s.read_at(pos, buf),
+            Self::Compressed(s) => s.read_at(pos, buf),
+        }
+    }
+}
+
 fn hex(b: &[u8]) -> String {
     b.iter().map(|x| format!("{x:02x}")).collect()
 }
@@ -148,6 +206,8 @@ pub struct Section {
     pub(crate) len: u64,
     pub(crate) key: Option<[u8; 16]>,
     pub(crate) ctr_upper: u64,
+    /// Set when the bytes are not stored where the offsets say.
+    pub(crate) sparse: Option<Arc<Sparse>>,
 }
 
 impl Section {
@@ -175,7 +235,10 @@ impl Storage for Section {
     fn read_at(&self, pos: u64, buf: &mut [u8]) -> io::Result<()> {
         check_window(pos, buf.len() as u64, self.len)?;
         let abs = self.base + pos;
-        self.raw.read_at(abs, buf)?;
+        match &self.sparse {
+            None => self.raw.read_at(abs, buf)?,
+            Some(map) => map.read_at(abs - map.start, buf)?,
+        }
         if let Some(k) = &self.key {
             ctr_apply(k, self.ctr_upper, abs, buf);
         }

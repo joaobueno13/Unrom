@@ -1,7 +1,7 @@
 //! JNI bridge for `dev.unromfs.extractor.Native`.
 #![cfg(unix)]
 use unromfs_core::extract::{self, Input, Job, Space};
-use unromfs_core::{io::SubFile, keys::Keys};
+use unromfs_core::{io::SubFile, keys::Keys, scan};
 use jni::errors::ErrorPolicy;
 use jni::objects::{JClass, JIntArray, JLongArray, JObject, JObjectArray, JString, JValue};
 use jni::strings::JNIString;
@@ -133,12 +133,7 @@ pub extern "system" fn Java_dev_unromfs_extractor_Native_extract<'l>(
             !CANCEL.load(Relaxed)
         })?;
 
-        let overwritten = JObjectArray::<JString>::new(env, stats.overwritten.len(), JString::null())?;
-        for (i, path) in stats.overwritten.iter().enumerate() {
-            let path = JString::new(env, path.to_string_lossy())?;
-            overwritten.set_element(env, i, &path)?;
-            env.delete_local_ref(path); // the local reference table is small
-        }
+        let overwritten = strings(env, stats.overwritten.iter().map(|p| p.to_string_lossy()))?;
         Ok(env.new_object(
             jni_str!("dev/unromfs/extractor/Summary"),
             jni_sig!("(JJZ[Ljava/lang/String;)V"),
@@ -151,6 +146,76 @@ pub extern "system" fn Java_dev_unromfs_extractor_Native_extract<'l>(
         )?)
     })
     .resolve::<Throw>()
+}
+
+/// Games found in a folder, or in one file.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_dev_unromfs_extractor_Native_scan<'l>(
+    mut env: EnvUnowned<'l>,
+    _class: JClass<'l>,
+    path: JString<'l>,
+    prod: JString<'l>,
+    title: JString<'l>,
+) -> JObject<'l> {
+    env.with_env(|env| -> Result<JObject<'l>, Error> {
+        let mut keys = load_keys(env, &prod, &title)?;
+        let found = scan::scan(Path::new(&path.try_to_string(env)?), &mut keys)?;
+        let games = env.new_object_array(found.games.len() as i32, jni_str!("dev/unromfs/extractor/Game"), JObject::null())?;
+        for (i, game) in found.games.iter().enumerate() {
+            env.with_local_frame(16, |env| -> Result<(), Error> {
+                let game = new_game(env, game)?;
+                Ok(games.set_element(env, i, &game)?)
+            })?;
+        }
+        let failed = strings(env, &found.failed)?;
+        Ok(env.new_object(
+            jni_str!("dev/unromfs/extractor/Scan"),
+            jni_sig!("([Ldev/unromfs/extractor/Game;[Ljava/lang/String;)V"),
+            &[JValue::Object(&games), JValue::Object(&failed)],
+        )?)
+    })
+    .resolve::<Throw>()
+}
+
+fn new_game<'l>(env: &mut Env<'l>, game: &scan::Game) -> Result<JObject<'l>, Error> {
+    let name = string(env, game.name.as_deref())?;
+    let icon = match &game.icon {
+        Some(icon) => env.byte_array_from_slice(icon)?.into(),
+        None => JObject::null(),
+    };
+    let rom = string(env, game.rom.as_ref().map(|p| p.to_string_lossy()))?;
+    let update = string(env, game.update.as_ref().map(|p| p.to_string_lossy()))?;
+    let dlcs = strings(env, game.dlcs.iter().map(|p| p.to_string_lossy()))?;
+    Ok(env.new_object(
+        jni_str!("dev/unromfs/extractor/Game"),
+        jni_sig!("(Ljava/lang/String;[BLjava/lang/String;Ljava/lang/String;J[Ljava/lang/String;)V"),
+        &[
+            JValue::Object(&name),
+            JValue::Object(&icon),
+            JValue::Object(&rom),
+            JValue::Object(&update),
+            JValue::Long(game.update_version as jlong),
+            JValue::Object(&dlcs),
+        ],
+    )?)
+}
+
+fn string<'l>(env: &mut Env<'l>, s: Option<impl AsRef<str>>) -> Result<JString<'l>, Error> {
+    Ok(s.map(|s| JString::new(env, s)).transpose()?.unwrap_or(JString::null()))
+}
+
+fn strings<'l>(
+    env: &mut Env<'l>,
+    list: impl IntoIterator<Item = impl AsRef<str>, IntoIter: ExactSizeIterator>,
+) -> Result<JObjectArray<'l, JString<'l>>, Error> {
+    let list = list.into_iter();
+    let array = JObjectArray::<JString>::new(env, list.len(), JString::null())?;
+    for (i, s) in list.enumerate() {
+        let s = JString::new(env, s)?;
+        array.set_element(env, i, &s)?;
+        env.delete_local_ref(s); // the local reference table is small
+    }
+    Ok(array)
 }
 
 /// `[written, total]`; the total is 0 until the inputs have been checked.

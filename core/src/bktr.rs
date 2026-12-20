@@ -1,5 +1,5 @@
-//! Update RomFS (BKTR): a virtual section stitched from the base and the update.
-use crate::io::{Storage, bad, check_window, u32le, u64le};
+//! BKTR tables: an update's RomFS stitched from the base and the update, and the map of a sparse section.
+use crate::io::{Storage, SubFile, bad, check_window, u32le, u64le};
 use crate::nca::Section;
 use std::{io, sync::Arc};
 
@@ -9,11 +9,66 @@ const HEADER: usize = 0x10;
 /// Offsets that fit in the root node.
 const MAX_BUCKETS: usize = (NODE - HEADER) / 8;
 
-/// From `virt` on, data comes from `phys` in the update or in the base section.
+/// From `virt` on, data comes from `phys` in one of two places.
 struct Reloc {
     virt: u64,
     phys: u64,
-    from_patch: bool,
+    /// In the update instead of the base; in a sparse section, nowhere: a hole.
+    second: bool,
+}
+
+fn read_relocs(sec: &Section, info: &[u8]) -> io::Result<(Vec<Reloc>, u64)> {
+    let (entries, total) = read_table(sec, info, 0x14)?;
+    let relocs: Vec<_> = entries
+        .as_chunks::<0x14>().0
+        .iter()
+        .map(|e| Reloc { virt: u64le(e, 0), phys: u64le(e, 8), second: u32le(e, 0x10) != 0 })
+        .collect();
+    check_order("relocação", relocs.iter().map(|r| r.virt), total)?;
+    Ok((relocs, total))
+}
+
+/// Where the bytes of a sparse section are stored. What an update replaces is left out of the base.
+pub(crate) struct Sparse {
+    stored: SubFile,
+    /// Where the section starts, in the virtual offsets of the NCA.
+    pub start: u64,
+    relocs: Vec<Reloc>,
+    end: u64,
+}
+
+impl Sparse {
+    /// `body` is everything stored for the section, with the table's counter; `info` is the FS
+    /// header's SparseInfo (0x148..0x168).
+    pub fn new(body: &Section, info: &[u8], start: u64) -> io::Result<Self> {
+        // No entries and no table: the whole section is a hole.
+        let empty = u32le(info, 0x18) == 0;
+        let (relocs, end) = if empty { (vec![], 0) } else { read_relocs(body, info)? };
+        Ok(Self { stored: body.raw.slice(body.base, body.len)?, start, relocs, end })
+    }
+
+    pub fn has_holes(&self) -> bool {
+        self.relocs.is_empty() || self.relocs.iter().any(|r| r.second)
+    }
+
+    /// Still encrypted. `pos` counts from the start of the section.
+    pub fn read_at(&self, pos: u64, buf: &mut [u8]) -> io::Result<()> {
+        if check_window(pos, buf.len() as u64, self.end).is_err() {
+            return hole();
+        }
+        for_runs(&self.relocs, |r| r.virt, self.end, pos, buf, |i, skip, part| match &self.relocs[i] {
+            r if r.second => hole(),
+            r => self.stored.read_at(add(r.phys, skip)?, part),
+        })
+    }
+}
+
+fn hole() -> io::Result<()> {
+    bad("falta um trecho na ROM base que o update não traz")
+}
+
+fn add(phys: u64, skip: u64) -> io::Result<u64> {
+    phys.checked_add(skip).map_or_else(|| bad("BKTR: offset inválido"), Ok)
 }
 
 /// From `offset` on, the update section is encrypted with this counter value, or stored plain.
@@ -40,13 +95,7 @@ pub struct Patched {
 impl Patched {
     /// `patch` and `base` are whole sections; `info` is the FS header's PatchInfo (0x40 bytes).
     pub fn new(patch: Section, base: Option<Section>, info: &[u8]) -> io::Result<Self> {
-        let (entries, total) = read_table(&patch, &info[..0x20], 0x14)?;
-        let relocs: Arc<[Reloc]> = entries
-            .as_chunks::<0x14>().0
-            .iter()
-            .map(|e| Reloc { virt: u64le(e, 0), phys: u64le(e, 8), from_patch: u32le(e, 0x10) != 0 })
-            .collect();
-        check_order("relocação", relocs.iter().map(|r| r.virt), total)?;
+        let (relocs, total) = read_relocs(&patch, &info[..0x20])?;
 
         let (entries, tree_end) = read_table(&patch, &info[0x20..], 0x10)?;
         let subs: Arc<[Subsection]> = entries
@@ -60,23 +109,16 @@ impl Patched {
         check_order("criptografia", subs.iter().map(|s| s.offset), tree_end.max(u64le(info, 0x20)))?;
 
         let data_end = u64le(info, 0);
-        Ok(Self { patch, base, relocs, relocs_end: total, subs, data_end, start: 0, len: total })
+        Ok(Self { patch, base, relocs: relocs.into(), relocs_end: total, subs, data_end, start: 0, len: total })
     }
 
-    fn read_patch(&self, mut pos: u64, mut buf: &mut [u8]) -> io::Result<()> {
+    fn read_patch(&self, pos: u64, buf: &mut [u8]) -> io::Result<()> {
         check_window(pos, buf.len() as u64, self.data_end)?;
-        while !buf.is_empty() {
-            let i = self.subs.partition_point(|s| s.offset <= pos);
-            let end = self.subs.get(i).map_or(self.data_end, |s| s.offset.min(self.data_end));
-            let n = (end - pos).min(buf.len() as u64) as usize;
-            let (part, rest) = buf.split_at_mut(n);
-            let sub = &self.subs[i - 1];
+        for_runs(&self.subs, |s| s.offset, self.data_end, pos, buf, |i, skip, part| {
+            let sub = &self.subs[i];
             let section = if sub.encrypted { self.patch.with_ctr_low(sub.ctr) } else { self.patch.plain() };
-            section.read_at(pos, part)?;
-            pos += n as u64;
-            buf = rest;
-        }
-        Ok(())
+            section.read_at(sub.offset + skip, part)
+        })
     }
 }
 
@@ -90,33 +132,47 @@ impl Storage for Patched {
         Ok(Self { start: self.start + offset, len, ..self.clone() })
     }
 
-    fn read_at(&self, pos: u64, mut buf: &mut [u8]) -> io::Result<()> {
+    fn read_at(&self, pos: u64, buf: &mut [u8]) -> io::Result<()> {
         check_window(pos, buf.len() as u64, self.len)?;
-        let mut pos = self.start + pos;
-        while !buf.is_empty() {
-            // The first entry is at 0 (checked in `new`), so there is always one before `i`.
-            let i = self.relocs.partition_point(|r| r.virt <= pos);
-            let r = &self.relocs[i - 1];
-            let end = self.relocs.get(i).map_or(self.relocs_end, |r| r.virt);
-            let n = (end - pos).min(buf.len() as u64) as usize;
-            let (part, rest) = buf.split_at_mut(n);
-            let Some(phys) = r.phys.checked_add(pos - r.virt) else {
-                return bad("BKTR: offset inválido");
-            };
+        for_runs(&self.relocs, |r| r.virt, self.relocs_end, self.start + pos, buf, |i, skip, part| {
+            let r = &self.relocs[i];
+            let phys = add(r.phys, skip)?;
             match &self.base {
-                _ if r.from_patch => self.read_patch(phys, part)?,
-                Some(base) => base.read_at(phys, part)?,
-                None => return bad("update usa dados da base, mas a base não tem RomFS"),
+                _ if r.second => self.read_patch(phys, part),
+                Some(base) => base.read_at(phys, part),
+                None => bad("update usa dados da base, mas a base não tem RomFS"),
             }
-            pos += n as u64;
-            buf = rest;
-        }
-        Ok(())
+        })
     }
 }
 
+/// Splits a read at `pos` into the `entries` it crosses; `read(i, skip, part)` fills `part` from
+/// `skip` bytes into entry `i`. The offsets `at` gives must have passed `check_order`, and the read
+/// must end by `end`; entries from `end` on are ignored.
+pub(crate) fn for_runs<T>(
+    entries: &[T],
+    at: impl Fn(&T) -> u64,
+    end: u64,
+    mut pos: u64,
+    mut buf: &mut [u8],
+    mut read: impl FnMut(usize, u64, &mut [u8]) -> io::Result<()>,
+) -> io::Result<()> {
+    // The first entry is at 0, so there is always one at or before `pos`.
+    let mut i = entries.partition_point(|e| at(e) <= pos);
+    while !buf.is_empty() {
+        let next = entries.get(i).map_or(end, |e| at(e).min(end));
+        let n = (next - pos).min(buf.len() as u64) as usize;
+        let (part, rest) = buf.split_at_mut(n);
+        read(i - 1, pos - at(&entries[i - 1]), part)?;
+        pos += n as u64;
+        buf = rest;
+        i += 1;
+    }
+    Ok(())
+}
+
 /// Reads a bucket table; returns its entries, concatenated, and the end offset it covers.
-fn read_table(sec: &Section, info: &[u8], entry_size: usize) -> io::Result<(Vec<u8>, u64)> {
+pub(crate) fn read_table<S: Storage>(sec: &S, info: &[u8], entry_size: usize) -> io::Result<(Vec<u8>, u64)> {
     if &info[0x10..0x14] != b"BKTR" {
         return bad("BKTR: magic inválido");
     }
@@ -139,7 +195,7 @@ fn read_table(sec: &Section, info: &[u8], entry_size: usize) -> io::Result<(Vec<
 }
 
 /// Offsets must start at 0, strictly grow and stay below `end`, or lookups would misbehave.
-fn check_order(what: &str, offsets: impl Iterator<Item = u64> + Clone, end: u64) -> io::Result<()> {
+pub(crate) fn check_order(what: &str, offsets: impl Iterator<Item = u64> + Clone, end: u64) -> io::Result<()> {
     let first = offsets.clone().next();
     if first != Some(0) {
         return bad(format!("BKTR: tabela de {what}: a primeira entrada começa em {first:#x?}, não em 0"));
@@ -172,7 +228,7 @@ pub(crate) mod tests {
         pub info: Vec<u8>,
     }
 
-    fn table(buckets: &[(u64, Vec<Vec<u8>>)], end: u64) -> Vec<u8> {
+    pub fn table(buckets: &[(u64, Vec<Vec<u8>>)], end: u64) -> Vec<u8> {
         let mut out = [0u32.to_le_bytes(), (buckets.len() as u32).to_le_bytes()].concat();
         out.extend(end.to_le_bytes());
         buckets.iter().for_each(|b| out.extend(b.0.to_le_bytes()));
@@ -232,11 +288,11 @@ pub(crate) mod tests {
             ctr_apply(&KEY, ctr, (AT + from) as u64, &mut file[AT + from..AT + to]);
         }
         let len = img.body.len() as u64;
-        Section { raw: temp(&file), base: AT as u64, len, key: Some(KEY), ctr_upper: SECURE | GENERATION }
+        Section { raw: temp(&file), base: AT as u64, len, key: Some(KEY), ctr_upper: SECURE | GENERATION, sparse: None }
     }
 
     fn base_section(bytes: &[u8]) -> Section {
-        Section { raw: temp(bytes), base: 0, len: bytes.len() as u64, key: None, ctr_upper: 0 }
+        Section { raw: temp(bytes), base: 0, len: bytes.len() as u64, key: None, ctr_upper: 0, sparse: None }
     }
 
     fn base_bytes() -> Vec<u8> {

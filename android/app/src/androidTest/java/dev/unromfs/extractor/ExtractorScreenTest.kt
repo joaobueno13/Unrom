@@ -81,7 +81,7 @@ class ExtractorScreenTest {
     @Test
     fun choicesAreLockedWhileRunning() {
         show(state = State.Running(50, 100, 10))
-        for (tag in listOf("prod", "title", "rom", "update", "dlcs", "out", "merge")) {
+        for (tag in listOf("prod", "title", "folder", "rom", "update", "dlcs", "out", "merge")) {
             compose.onNodeWithTag(tag).performScrollTo().assertIsNotEnabled()
         }
         compose.onNodeWithTag("cancel").performScrollTo().assertIsEnabled()
@@ -117,12 +117,53 @@ class ExtractorScreenTest {
         File(dir, "b.nsp").writeText("2")
         var picked = emptyList<File>()
         compose.setContent {
-            FileBrowser(listOf(Volume("Interna", dir)), dir, true, onFolder = {}, onPick = { picked = it }, onClose = {})
+            FileBrowser(listOf(Volume("Interna", dir)), dir, Pick.FILES, onFolder = {}, onPick = { picked = it }, onClose = {})
         }
         compose.waitUntil { compose.onAllNodesWithText("a.nsp").fetchSemanticsNodes().isNotEmpty() }
         compose.onNodeWithText("a.nsp").performClick()
         compose.onNodeWithText("b.nsp").performClick()
         compose.onNodeWithText("Usar 2 arquivos").performClick()
         assertEquals(listOf("a.nsp", "b.nsp"), picked.map { it.name })
+    }
+
+    private fun game(name: String, rom: String?) = Game(name, null, rom, "/x/up.nsp", 65536, arrayOf("/x/b.nsp", "/x/A.nsp"))
+
+    @Test
+    fun scannedGameFillsTheSelection() {
+        val s = ready.copy(mergeDlc = true).with(game("Jogo", "/x/base.nsp")) { picked(File(it).name) }
+        assertEquals(listOf("base.nsp", "up.nsp", "A.nsp", "b.nsp"), (listOf(s.rom, s.update) + s.dlcs).map { it?.name })
+        assertEquals(ready.out to true, s.out to s.mergeDlc)
+    }
+
+    @Test
+    fun severalGamesAreOffered() {
+        var chosen: Game? = null
+        val games = listOf(game("Sem base", null), game("Completo", "/x/base.nsp"))
+        compose.setContent {
+            ExtractorScreen(Ui(true, false, ready, State.Idle, null, games = games), Actions(pickGame = { chosen = it }))
+        }
+        compose.onNodeWithText("falta a ROM base", substring = true).assertIsDisplayed()
+        compose.onNodeWithText("Sem base").performClick()
+        assertEquals(null, chosen)
+        compose.onNodeWithText("Completo").performClick()
+        assertEquals("Completo", chosen?.name)
+    }
+
+    @Test
+    fun errorCanBeCopied() {
+        show(state = State.Failed("jogo.nsp: ruim"))
+        compose.onNodeWithTag("copy-error").performScrollTo().assertIsEnabled()
+    }
+
+    @Test
+    fun browserPicksTheFolder() {
+        val dir = freshDir("browser-folder")
+        File(dir, "a.nsp").writeText("1")
+        var picked = emptyList<File>()
+        compose.setContent {
+            FileBrowser(listOf(Volume("Interna", dir)), dir, Pick.FOLDER, onFolder = {}, onPick = { picked = it }, onClose = {})
+        }
+        compose.onNodeWithText("Usar esta pasta").performClick()
+        assertEquals(listOf(dir), picked)
     }
 }

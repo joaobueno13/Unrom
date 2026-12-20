@@ -1,4 +1,5 @@
 pub mod bktr;
+pub mod compressed;
 pub mod container;
 pub mod crypto;
 pub mod extract;
@@ -8,3 +9,4 @@ pub mod nca;
 pub mod pfs;
 mod pump;
 pub mod romfs;
+pub mod scan;

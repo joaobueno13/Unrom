@@ -1,9 +1,10 @@
-use unromfs_core::{container, extract::{self, Input, Job}, io::Storage, io::SubFile, keys::Keys};
+use unromfs_core::{container, extract::{self, Input, Job}, io::Storage, io::SubFile, keys::Keys, scan};
 use std::{path::{Path, PathBuf}, process::ExitCode, time::Instant};
 
 const USAGE: &str = "uso:
   unromfs-cli list <arquivo.nsp|xci>
   unromfs-cli keys <prod.keys> [title.keys]
+  unromfs-cli scan <pasta|arquivo> --keys <prod.keys> [--title-keys <title.keys>]
   unromfs-cli extract <rom.nsp|xci> <saida> --keys <prod.keys> [--title-keys <title.keys>]
            [--update <update.nsp>] [--dlc <dlc.nsp>]... [--merge-dlc]";
 
@@ -18,6 +19,8 @@ fn main() -> ExitCode {
                 return ExitCode::from(2);
             }
         },
+        ["scan", path, "--keys", prod] => run_scan(path.as_ref(), prod.as_ref(), None),
+        ["scan", path, "--keys", prod, "--title-keys", title] => run_scan(path.as_ref(), prod.as_ref(), Some(title.as_ref())),
         ["keys", prod] => keys(prod.as_ref(), None),
         ["keys", prod, title] => keys(prod.as_ref(), Some(title.as_ref())),
         _ => {
@@ -40,6 +43,24 @@ fn list(path: &str) -> std::io::Result<()> {
         println!("{:>14}  {}", e.data.len(), e.name);
     }
     println!("{} arquivos", entries.len());
+    Ok(())
+}
+
+fn run_scan(path: &Path, prod: &Path, title: Option<&Path>) -> std::io::Result<()> {
+    let found = scan::scan(path, &mut load_keys(prod, title)?)?;
+    for g in &found.games {
+        println!("{:016x}  {}", g.id, g.name.as_deref().unwrap_or("(sem nome)"));
+        let file = |p: &Option<PathBuf>| p.as_ref().map_or("não encontrado".into(), |p| p.display().to_string());
+        println!("  base:   {}", file(&g.rom));
+        println!("  update: {} (v{})", file(&g.update), g.update_version);
+        for dlc in &g.dlcs {
+            println!("  dlc:    {}", dlc.display());
+        }
+    }
+    for e in &found.failed {
+        eprintln!("aviso: {e}");
+    }
+    println!("{} jogos", found.games.len());
     Ok(())
 }
 

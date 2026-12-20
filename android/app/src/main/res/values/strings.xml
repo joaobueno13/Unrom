@@ -24,6 +24,20 @@
     <string name="key_saved">guardada no app</string>
     <string name="key_required">obrigatória</string>
     <string name="optional">opcional</string>
+    <string name="game_folder">Pasta do jogo</string>
+    <string name="game_folder_hint">acha sozinho a ROM, o update e as DLCs; ou escolha cada um abaixo</string>
+    <string name="scanning">Procurando jogos…</string>
+    <string name="no_games">nenhum jogo .nsp ou .xci nesta pasta nem nas pastas dentro dela</string>
+    <string name="which_game">Qual jogo?</string>
+    <string name="no_base">falta a ROM base</string>
+    <string name="with_update">update v%1$d</string>
+    <plurals name="with_dlcs">
+        <item quantity="one">%1$d arquivo de DLC</item>
+        <item quantity="many">%1$d arquivos de DLC</item>
+        <item quantity="other">%1$d arquivos de DLC</item>
+    </plurals>
+    <string name="copy_error">Copiar erro</string>
+    <string name="copied">Erro copiado</string>
     <string name="rom">ROM base</string>
     <string name="rom_hint">arquivo .nsp ou .xci</string>
     <string name="update">Update</string>
@@ -39,6 +53,7 @@
     <string name="volumes">Onde está o arquivo?</string>
     <string name="up">Pasta acima</string>
     <string name="folder">pasta</string>
+    <string name="use_folder">Usar esta pasta</string>
     <string name="empty_folder">pasta vazia</string>
     <string name="unreadable_folder">o Android não deixa abrir esta pasta</string>
     <plurals name="use_files">

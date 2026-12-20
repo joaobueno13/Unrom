@@ -38,7 +38,7 @@ import java.io.File
 private val ANY_FILE = arrayOf("*/*")
 
 /** What the file browser is open for. */
-private enum class Target { ROM, UPDATE, DLCS }
+private enum class Target { GAME, ROM, UPDATE, DLCS }
 
 class MainActivity : ComponentActivity() {
     private val model: ExtractorViewModel by viewModels()
@@ -59,10 +59,14 @@ class MainActivity : ComponentActivity() {
                     else -> FileBrowser(
                         volumes = remember { volumes() },
                         folder = folder?.let(::File),
-                        multiple = open == Target.DLCS,
+                        pick = when (open) {
+                            Target.GAME -> Pick.FOLDER
+                            Target.ROM, Target.UPDATE -> Pick.FILE
+                            Target.DLCS -> Pick.FILES
+                        },
                         onFolder = { folder = it?.path },
                         onPick = { files ->
-                            pick(open, files.map(Uri::fromFile))
+                            pick(open, files)
                             target = null
                         },
                         onClose = { target = null },
@@ -81,10 +85,11 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    private fun pick(target: Target, files: List<Uri>) = when (target) {
-        Target.ROM -> model.pickRom(files.first())
-        Target.UPDATE -> model.pickUpdate(files.first())
-        Target.DLCS -> model.pickDlcs(files)
+    private fun pick(target: Target, files: List<File>) = when (target) {
+        Target.GAME -> model.pickFolder(files.first())
+        Target.ROM -> model.pickRom(Uri.fromFile(files.first()))
+        Target.UPDATE -> model.pickUpdate(Uri.fromFile(files.first()))
+        Target.DLCS -> model.pickDlcs(files.map(Uri::fromFile))
     }
 
     private fun volumes(): List<Volume> = getSystemService(StorageManager::class.java).storageVolumes.mapNotNull { v ->
@@ -102,6 +107,9 @@ class MainActivity : ComponentActivity() {
             pickProd = { prod.launch(ANY_FILE) },
             pickTitle = { title.launch(ANY_FILE) },
             removeTitle = model::removeTitle,
+            pickFolder = { browse(Target.GAME) },
+            pickGame = model::pickGame,
+            closeGames = model::closeGames,
             pickRom = { browse(Target.ROM) },
             pickUpdate = { browse(Target.UPDATE) },
             clearUpdate = model::clearUpdate,

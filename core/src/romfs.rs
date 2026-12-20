@@ -82,6 +82,17 @@ impl<S: Storage> RomFs<S> {
         self.dirs.len() as u64
     }
 
+    /// Paths of all files.
+    pub fn paths(&self) -> impl Iterator<Item = &str> {
+        self.files.iter().filter_map(|f| f.0.to_str())
+    }
+
+    /// Contents of one file; `None` if it is not there, has more than `max` bytes or fails.
+    pub fn read(&self, name: &str, max: u64) -> Option<Vec<u8>> {
+        let (_, start, size) = self.files.iter().find(|f| f.0 == Path::new(name) && f.2 <= max)?;
+        self.data.read_vec(*start, *size as usize).ok()
+    }
+
     /// Writes the tree under `dir`, relative to the writer's root.
     pub(crate) fn extract(&self, dir: &Path, w: &mut Writer) -> io::Result<()> {
         for d in &self.dirs {
@@ -145,13 +156,20 @@ pub(crate) mod tests {
 
     /// Files f00000.bin, f00001.bin... of these sizes, each filled with its index.
     pub fn build_flat(sizes: &[usize]) -> Vec<u8> {
+        let files: Vec<_> = sizes.iter().enumerate().map(|(i, &n)| (format!("f{i:05}.bin"), vec![i as u8; n])).collect();
+        build_files(&files.iter().map(|(name, data)| (name.as_str(), data.as_slice())).collect::<Vec<_>>())
+    }
+
+    /// These files, all at the root.
+    pub fn build_files(list: &[(&str, &[u8])]) -> Vec<u8> {
         let mut dirs = Vec::new();
         put(&mut dirs, &[0, NONE, NONE, 0, NONE, 0], "");
-        let (mut files, mut data) = (Vec::new(), Vec::new());
-        for (i, &size) in sizes.iter().enumerate() {
-            let next = if i + 1 < sizes.len() { (i as u32 + 1) * 0x2C } else { NONE };
-            put(&mut files, &[0, next, data.len() as u32, 0, size as u32, 0, NONE, 10], &format!("f{i:05}.bin"));
-            data.resize(data.len() + size, i as u8);
+        let (mut files, mut data) = (Vec::new(), Vec::<u8>::new());
+        for (i, (name, contents)) in list.iter().enumerate() {
+            let after = (files.len() + 0x20 + name.len()).next_multiple_of(4) as u32;
+            let next = if i + 1 < list.len() { after } else { NONE };
+            put(&mut files, &[0, next, data.len() as u32, 0, contents.len() as u32, 0, NONE, name.len() as u32], name);
+            data.extend(*contents);
         }
         let start = 0x50 + dirs.len() + files.len();
         let fields = [0x50, 0x50, 0, 0x50, dirs.len(), 0, 0, 0x50 + dirs.len(), files.len(), start];
