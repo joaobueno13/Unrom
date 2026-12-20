@@ -185,7 +185,12 @@ class ExtractorViewModel(private val app: Application) : AndroidViewModel(app) {
                 val fds = app.openInputs(inputs.map { it.uri }, names).map(ParcelFileDescriptor::detachFd).toIntArray()
                 Native.folders(fds, names.toTypedArray(), s.update != null, prod, keys.title).toList()
             }
-            val error = result.exceptionOrNull()?.let { it.message ?: app.getString(R.string.internal_error) }
+            val failure = result.exceptionOrNull()
+            val error = when {
+                failure != null -> failure.message ?: app.getString(R.string.internal_error)
+                result.getOrThrow().isEmpty() -> app.getString(R.string.no_folders)
+                else -> null
+            }
             local.update { it.copy(busy = null, error = error, folders = result.getOrDefault(emptyList())) }
         }
     }

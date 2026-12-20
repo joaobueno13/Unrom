@@ -215,8 +215,9 @@ private fun decodeIcon(jpeg: ByteArray): ImageBitmap? {
 /** One game fills the screen; several go to the queue. */
 @Composable
 private fun GameDialog(games: List<Game>, actions: Actions) {
-    var marked by remember(games) { mutableStateOf(emptySet<Game>()) }
-    val usable = games.filter { it.rom != null }
+    // By position, which survives a rotation.
+    var marked by rememberSaveable { mutableStateOf(emptyList<Int>()) }
+    val usable = games.indices.filter { games[it].rom != null }
     AlertDialog(
         onDismissRequest = actions.closeGames,
         title = { Text(stringResource(R.string.which_game)) },
@@ -225,24 +226,25 @@ private fun GameDialog(games: List<Game>, actions: Actions) {
                 if (usable.size > 1) {
                     item {
                         Check("all", stringResource(R.string.all_games), marked.size == usable.size, true) {
-                            marked = if (it) usable.toSet() else emptySet()
+                            marked = if (it) usable else emptyList()
                         }
                     }
                 }
-                items(games) { game ->
+                items(games.size) { i ->
+                    val game = games[i]
                     val details = listOfNotNull(
                         stringResource(R.string.no_base).takeIf { game.rom == null },
                         stringResource(R.string.with_update, game.updateVersion).takeIf { game.update != null },
                         pluralStringResource(R.plurals.with_dlcs, game.dlcs.size, game.dlcs.size).takeIf { game.dlcs.isNotEmpty() },
                     )
-                    val checked = game in marked
+                    val checked = i in marked
                     ListItem(
                         headlineContent = { Text(game.title) },
                         supportingContent = { if (details.isNotEmpty()) Text(details.joinToString(" · ")) },
                         leadingContent = { GameIcon(game) },
                         trailingContent = { Checkbox(checked, onCheckedChange = null, enabled = game.rom != null) },
                         modifier = Modifier.toggleable(checked, enabled = game.rom != null, role = Role.Checkbox) {
-                            marked = if (it) marked + game else marked - game
+                            marked = if (it) marked + i else marked - i
                         },
                     )
                 }
@@ -250,7 +252,7 @@ private fun GameDialog(games: List<Game>, actions: Actions) {
         },
         confirmButton = {
             TextButton(
-                { actions.pickGames(games.filter { it in marked }) }, Modifier.testTag("use-games"), enabled = marked.isNotEmpty(),
+                { actions.pickGames(marked.sorted().map { games[it] }) }, Modifier.testTag("use-games"), enabled = marked.isNotEmpty(),
             ) { Text(stringResource(R.string.use)) }
         },
         dismissButton = { TextButton(actions.closeGames) { Text(stringResource(R.string.cancel)) } },
@@ -261,7 +263,7 @@ private fun GameDialog(games: List<Game>, actions: Actions) {
 private fun FoldersDialog(folders: List<Folder>, chosen: Set<String>, actions: Actions) {
     val context = LocalContext.current
     val names = folders.map { it.name }
-    var marked by remember(folders) { mutableStateOf(names.filter { chosen.isEmpty() || it in chosen }.toSet()) }
+    var marked by rememberSaveable { mutableStateOf(names.filter { chosen.isEmpty() || it in chosen }) }
     AlertDialog(
         onDismissRequest = actions.closeFolders,
         title = { Text(stringResource(R.string.romfs_folders)) },
@@ -269,7 +271,7 @@ private fun FoldersDialog(folders: List<Folder>, chosen: Set<String>, actions: A
             LazyColumn {
                 item {
                     Check("all", stringResource(R.string.all_folders), marked.size == names.size, true) {
-                        marked = if (it) names.toSet() else emptySet()
+                        marked = if (it) names else emptyList()
                     }
                 }
                 items(folders) { folder ->
@@ -282,7 +284,7 @@ private fun FoldersDialog(folders: List<Folder>, chosen: Set<String>, actions: A
             }
         },
         confirmButton = {
-            TextButton({ actions.pickFolders(marked) }, Modifier.testTag("use-folders"), enabled = marked.isNotEmpty()) {
+            TextButton({ actions.pickFolders(marked.toSet()) }, Modifier.testTag("use-folders"), enabled = marked.isNotEmpty()) {
                 Text(stringResource(R.string.use))
             }
         },
@@ -368,7 +370,8 @@ private fun Status(state: State) {
         State.Checking -> R.string.checking
         is State.Running -> R.string.extracting
         State.Cancelling -> R.string.cancelling
-        is State.Done, is State.QueueDone -> R.string.done
+        is State.Done -> R.string.done
+        is State.QueueDone -> queueTitle(state)
         State.Cancelled -> R.string.cancelled
         is State.Failed -> R.string.failed
     }
@@ -395,7 +398,7 @@ private fun Status(state: State) {
                 android.text.format.DateUtils.formatElapsedTime(state.millis / 1000),
                 Formatter.formatShortFileSize(context, speed),
             )
-            val times = stringResource(R.string.times, s.readMs / 1000f, s.decodeMs / 1000f, s.writeMs / 1000f, s.createMs / 1000f)
+            val times = stringResource(R.string.times, s.prepareMs / 1000f, s.readMs / 1000f, s.decodeMs / 1000f, s.writeMs / 1000f, s.createMs / 1000f)
             Text(text)
             Text(times, style = MaterialTheme.typography.bodySmall)
             OutlinedButton({ context.copyReport("$text\n$times") }, Modifier.testTag("copy-result")) {
@@ -409,6 +412,7 @@ private fun Status(state: State) {
         }
         is State.QueueDone -> {
             Text(context.queueText(state))
+            state.stopped?.let { Text(it) }
             state.results.forEach { (title, error) ->
                 Text(stringResource(if (error == null) R.string.queue_good else R.string.queue_bad, title))
                 if (error != null) ErrorText(error)

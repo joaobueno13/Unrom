@@ -94,7 +94,7 @@ fn run_extract(a: ExtractArgs) -> std::io::Result<()> {
     let mb = st.bytes as f64 / 1048576.0;
     println!("{} arquivos, {mb:.1} MiB em {secs:.1}s ({:.0} MiB/s)", st.files, mb / secs.max(0.001));
     let t = st.times;
-    println!("ler {:.1?}, decifrar {:.1?}, gravar {:.1?}, criar arquivos {:.1?}", t.read, t.decode, t.write, t.create);
+    println!("preparar {:.1?}, ler {:.1?}, decifrar {:.1?}, gravar {:.1?}, criar arquivos {:.1?}", t.prepare, t.read, t.decode, t.write, t.create);
     Ok(())
 }
 

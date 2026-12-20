@@ -132,12 +132,13 @@ pub extern "system" fn Java_dev_unromfs_extractor_Native_extract<'l>(
         let ms = |t: std::time::Duration| JValue::Long(t.as_millis() as jlong);
         Ok(env.new_object(
             jni_str!("dev/unromfs/extractor/Summary"),
-            jni_sig!("(JJZ[Ljava/lang/String;JJJJ)V"),
+            jni_sig!("(JJZ[Ljava/lang/String;JJJJJ)V"),
             &[
                 JValue::Long(stats.files as jlong),
                 JValue::Long(stats.bytes as jlong),
                 JValue::Bool(stats.bundled_update),
                 JValue::Object(&overwritten),
+                ms(stats.times.prepare),
                 ms(stats.times.read),
                 ms(stats.times.decode),
                 ms(stats.times.write),

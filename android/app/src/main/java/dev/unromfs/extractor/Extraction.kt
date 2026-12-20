@@ -46,8 +46,8 @@ sealed interface State {
 
     data class Done(val summary: Summary, val millis: Long) : State
 
-    /** The end of several games; each one may have worked or not. */
-    data class QueueDone(val results: List<Result>, val millis: Long) : State
+    /** The end of several games; each one may have worked or not. [stopped] says why some are missing. */
+    data class QueueDone(val results: List<Result>, val total: Int, val stopped: String? = null) : State
 
     data object Cancelled : State
 

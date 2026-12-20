@@ -65,6 +65,18 @@ class ExtractionServiceTest {
     }
 
     @Test
+    fun cancelledQueueKeepsWhatWasDone() {
+        val many = List(300) { input("dlc.bin") }
+        val slow = request(many, merge = true).copy(out = File(dir, "out2").path, title = "Dois")
+        ExtractionService.start(context, request().copy(title = "Um"), slow)
+        runBlocking { withTimeout(30_000) { while (!File(out, "romfs").exists()) kotlinx.coroutines.delay(1) } }
+        Extraction.cancel()
+        val end = finish() as State.QueueDone
+        assertEquals("Um", end.results.first().title)
+        assertEquals(end.results.size < 2, end.stopped != null)
+    }
+
+    @Test
     fun cancelEndsCancelled() {
         val many = List(300) { input("dlc.bin") }
         ExtractionService.start(context, request(many, merge = true))

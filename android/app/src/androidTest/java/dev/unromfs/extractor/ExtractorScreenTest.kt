@@ -192,7 +192,7 @@ class ExtractorScreenTest {
 
     @Test
     fun queueShowsEachResult() {
-        show(state = State.QueueDone(listOf(Result("Um", null), Result("Dois", "sem espaço")), 1000))
+        show(state = State.QueueDone(listOf(Result("Um", null), Result("Dois", "sem espaço")), 2))
         compose.onNodeWithText("1 de 2 jogos extraídos").performScrollTo().assertIsDisplayed()
         compose.onNodeWithText("Dois: falhou").performScrollTo().assertIsDisplayed()
         compose.onNodeWithText("sem espaço").performScrollTo().assertIsDisplayed()

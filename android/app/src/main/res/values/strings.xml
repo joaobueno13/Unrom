@@ -55,14 +55,15 @@
     <string name="romfs_folders">Pastas do romfs</string>
     <string name="all_folders">Todas as pastas</string>
     <string name="root_files">Arquivos soltos</string>
+    <string name="no_folders">o romfs deste jogo não tem arquivos</string>
     <string name="listing_folders">Lendo as pastas do jogo…</string>
     <plurals name="some_folders">
         <item quantity="one">só %1$d escolhida</item>
         <item quantity="many">só %1$d escolhidas</item>
         <item quantity="other">só %1$d escolhidas</item>
     </plurals>
-    <string name="verify">Conferir se o dump está perfeito (mais lento)</string>
-    <string name="times">Onde o tempo foi: ler %1$.1f s, decifrar %2$.1f s, gravar %3$.1f s, criar arquivos %4$.1f s. Ler e gravar andam juntos.</string>
+    <string name="verify">Conferir os arquivos antes de extrair (mais lento)</string>
+    <string name="times">Onde o tempo foi: preparar %1$.1f s, ler %2$.1f s, decifrar %3$.1f s, gravar %4$.1f s, criar arquivos %5$.1f s. Ler e gravar andam juntos.</string>
     <string name="copy_result">Copiar resultado</string>
     <string name="copy_error">Copiar erro</string>
     <string name="copied">Copiado</string>

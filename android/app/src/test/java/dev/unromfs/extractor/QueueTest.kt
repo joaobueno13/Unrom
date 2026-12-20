@@ -17,6 +17,11 @@ class QueueTest {
     }
 
     @Test
+    fun cuttingDoesNotSplitAnEmoji() {
+        assertEquals("a".repeat(59), queueFolders(listOf("a".repeat(59) + "😀")).single())
+    }
+
+    @Test
     fun longNamesAreCut() {
         val (one, two) = queueFolders(List(2) { "漢".repeat(300) })
         assertTrue(one != two && listOf(one, two).all { it.toByteArray().size <= 255 })

@@ -37,7 +37,7 @@ Precisa de Android 11 ou mais novo, em aparelho de 64 bits (`arm64-v8a`).
 
 - **exefs e romfs:** extraia os dois ou só um deles.
 - **Pastas do romfs:** escolha quais pastas quer. Vale também para as DLCs.
-- **Conferir se o dump está perfeito:** lê tudo antes e compara com o hash que vem no nome de cada arquivo interno. Deixa mais lento.
+- **Conferir os arquivos:** antes de extrair, lê por inteiro os arquivos internos que vai usar e compara com o hash que vem no nome de cada um. Deixa mais lento.
 
 **Vários jogos:** se a pasta tiver mais de um, marque os que quiser. Eles são extraídos um depois do outro, cada um na sua subpasta. Se um falhar, os outros continuam.
 

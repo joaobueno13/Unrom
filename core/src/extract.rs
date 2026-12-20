@@ -15,6 +15,7 @@ use std::{
     fs::{self, File, OpenOptions},
     io,
     path::{Path, PathBuf},
+    time::Instant,
 };
 
 const BUF: usize = 4 << 20;
@@ -99,20 +100,23 @@ pub fn extract(job: &Job, keys: &mut Keys, progress: &mut dyn FnMut(u64, u64) ->
             return bad(format!("{} já existe; escolha outra pasta de saída", p.display()));
         }
     }
-    let mut partial = Partial { dir: job.out.join(PARTIAL), ours: false };
+    let mut partial = Partial { dir: job.out.join(PARTIAL), ours: false, new_out: false };
     // Every file it opened is closed when it returns, so that the folder can be deleted.
-    let e = match run(job, keys, progress, &mut partial) {
+    let mut e = match run(job, keys, progress, &mut partial) {
         Ok(stats) => return Ok(stats),
-        Err(e) if !partial.ours => return Err(e),
         Err(e) => e,
     };
-    Err(match fs::remove_dir_all(&partial.dir) {
-        Err(r) if r.kind() != io::ErrorKind::NotFound => {
-            // Not a plain cancellation any more: the user has to know what is taking up space.
-            io::Error::other(format!("{e}; sobrou {} ({r})", partial.dir.display()))
-        }
-        _ => e,
-    })
+    if partial.ours
+        && let Err(r) = fs::remove_dir_all(&partial.dir)
+        && r.kind() != io::ErrorKind::NotFound
+    {
+        // Not a plain cancellation any more: the user has to know what is taking up space.
+        e = io::Error::other(format!("{e}; sobrou {} ({r})", partial.dir.display()));
+    }
+    if partial.new_out {
+        let _ = fs::remove_dir(&job.out); // only works if it is empty
+    }
+    Err(e)
 }
 
 /// First-level folders of the RomFS this job would write, and the bytes in each.
@@ -154,6 +158,8 @@ impl<'a> Inputs<'a> {
             let ncas = open_ncas(p, keys)?;
             dlcs.extend(in_file(&p.name, dlc_ncas(ncas, base.program_id))?.into_iter().map(|d| (p.name.as_str(), d)));
         }
+        // Checked even when they are not used, but then nothing else is done with them.
+        dlcs.retain(|_| job.parts.romfs);
         Ok(Self { base, has_update, update, dlcs: newest(dlcs) })
     }
 
@@ -172,8 +178,10 @@ impl<'a> Inputs<'a> {
         let Parts { exefs, romfs, folders } = &job.parts;
         let mut game = Game::default();
         if let Some((name, nca)) = update {
-            let base_has_romfs = in_file(rom, base.has_section(FS_ROMFS))?;
-            game = in_file(name, open_update(nca, base, base_has_romfs))?;
+            if *romfs {
+                in_file(rom, base.has_section(FS_ROMFS))?; // so that its errors are not the update's
+            }
+            game = in_file(name, open_update(nca, base, &job.parts))?;
         }
         // Whatever the update does not bring comes from the base.
         if *exefs && game.exefs.is_none() {
@@ -182,10 +190,8 @@ impl<'a> Inputs<'a> {
         if *romfs && game.romfs.is_none() {
             game.romfs = in_file(rom, open_romfs(base))?;
         }
-        game.exefs = game.exefs.filter(|_| *exefs);
-        game.romfs = game.romfs.filter(|_| *romfs);
         let mut all = Vec::new();
-        for (name, d) in dlcs.iter().filter(|_| *romfs) {
+        for (name, d) in dlcs {
             all.extend(in_file(name, open_romfs(&d.nca))?.map(|r| (d.nca.program_id, r)));
         }
         if !folders.is_empty() {
@@ -206,6 +212,7 @@ fn run(
     progress: &mut dyn FnMut(u64, u64) -> bool,
     partial: &mut Partial,
 ) -> io::Result<Stats> {
+    let started = Instant::now();
     let mut inputs = Inputs::open(job, keys)?;
     let mut bufs = [vec![0; BUF], vec![0; BUF]];
     let mut ncas = inputs.ncas(job);
@@ -235,8 +242,9 @@ fn run(
     let mut w = Writer { root: partial.dir.clone(), bufs, total, progress, stats };
     partial.ours = true;
     clock::reset();
+    let prepare = started.elapsed();
     write_all(&mut w, &game, &dlcs, job.merge_dlc)?;
-    let stats = Stats { times: clock::times(), ..w.stats };
+    let stats = Stats { times: Times { prepare, ..clock::times() }, ..w.stats };
     drop((game, dlcs, inputs)); // closes the decompressed files, about to be deleted
     publish(&partial.dir, &job.out)?;
     Ok(stats)
@@ -319,18 +327,23 @@ fn unpack(
     Ok(())
 }
 
+/// In errors, which are copied into bug reports, instead of the user's folder.
+const OUT_NAME: &str = "pasta de saída";
+
 /// The folder everything is written to.
 struct Partial {
     dir: PathBuf,
     /// Set from the first write on: from then on a failure deletes it.
     ours: bool,
+    /// The output folder did not exist before.
+    new_out: bool,
 }
 
 impl Partial {
     /// Deletes what a killed run left, which also frees the space it was using, and creates the
     /// output folder. Deleting thousands of files can take minutes on a phone, so it stops when
     /// `go_on` says so. Does nothing once something was written.
-    fn prepare(&self, go_on: &mut dyn FnMut() -> bool) -> io::Result<()> {
+    fn prepare(&mut self, go_on: &mut dyn FnMut() -> bool) -> io::Result<()> {
         if self.ours {
             return Ok(());
         }
@@ -346,7 +359,8 @@ impl Partial {
             }
         }
         let out = self.dir.parent().unwrap_or(&self.dir);
-        in_file(&out.display().to_string(), fs::create_dir_all(out))
+        self.new_out = !out.exists();
+        in_file(OUT_NAME, fs::create_dir_all(out))
     }
 }
 
@@ -355,7 +369,7 @@ fn check_space(job: &Job, needed: impl Fn(u64) -> u64) -> io::Result<()> {
     let Some(free_space) = job.free_space else {
         return Ok(());
     };
-    let Space { free, block } = in_file(&job.out.display().to_string(), free_space(&job.out))?;
+    let Space { free, block } = in_file(OUT_NAME, free_space(&job.out))?;
     let needed = needed(block.max(1));
     match free < needed {
         true => bad(format!("sem espaço: precisa de {needed} bytes, há {free} livres")),
@@ -593,16 +607,22 @@ fn update_program(ncas: Vec<Nca>, id: u64) -> io::Result<Nca> {
     }
 }
 
-fn open_update(update: &Nca, base: &Nca, base_has_romfs: bool) -> io::Result<Game> {
-    let romfs = match update.patched_romfs(base)? {
-        Some(patched) => Some(RomFs::open(patched)?),
-        None => match open_romfs(update)? {
-            // An update patches the base's RomFS; a full one means the base was passed again.
-            Some(_) if base_has_romfs => return bad("não é um update (parece a ROM base)"),
-            own => own,
-        },
-    };
-    Ok(Game { exefs: open_exefs(update)?, romfs })
+fn open_update(update: &Nca, base: &Nca, parts: &Parts) -> io::Result<Game> {
+    let mut game = Game::default();
+    if parts.romfs {
+        game.romfs = match update.patched_romfs(base)? {
+            Some(patched) => Some(RomFs::open(patched)?),
+            None => open_romfs(update)?,
+        };
+    }
+    // An update patches the base's RomFS; a full one means the base was passed again.
+    if !update.is_patch() && update.lists_section(FS_ROMFS) && base.lists_section(FS_ROMFS) {
+        return bad("não é um update (parece a ROM base)");
+    }
+    if parts.exefs {
+        game.exefs = open_exefs(update)?;
+    }
+    Ok(game)
 }
 
 struct Dlc {
@@ -895,7 +915,7 @@ pub(crate) mod tests {
         let update = Some(nsp(&d, "up.nsp", &[update_for_sparse()]));
         let e = error(&Job { update, ..job(&d, &sparse_base((b_txt, b_txt + 0x10))) });
         assert!(e.contains("b.txt") && e.contains("ROM base"), "{e}");
-        assert_eq!(names_in_out(&d), [""; 0]);
+        assert!(!d.join("out").exists());
     }
 
     /// A RomFS section whose data level is compressed.
@@ -1212,6 +1232,44 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn exefs_alone_does_not_touch_what_only_brings_romfs() {
+        let d = dir("exefs-alone");
+        let (base, dlc) = (big_base(), dlc_nca(BASE_ID + 0x1001, "one.bin"));
+        // The DLC's hash is wrong, and it is never looked at.
+        let job = Job {
+            dlcs: vec![hashed(&d, "dlc.nsp", &dlc, None, false)],
+            verify: true,
+            parts: parts(true, false, &[]),
+            ..job(&d, &[])
+        };
+        let job = Job { rom: hashed(&d, "base.nsp", &base, None, true), ..job };
+        assert_eq!(extract(&job, &mut keys(), &mut |_, _| true).unwrap().files, 2);
+        fs::remove_dir_all(&job.out).unwrap();
+
+        // Neither is the update's RomFS.
+        let mut sec = romfs_sec(&base_romfs());
+        (sec.enc, sec.extra) = (4, vec![(0x100, vec![0xFF; 0x40])]);
+        let update = build_nca(PROGRAM, BASE_ID, vec![exefs_sec(b"NEWCODE!"), sec]);
+        let job = Job { update: Some(nsp(&d, "up.nsp", &[update])), dlcs: vec![], verify: false, ..job };
+        extract(&job, &mut keys(), &mut |_, _| true).unwrap();
+        assert_eq!(read(&d, "exefs/main"), b"NEWCODE!");
+        fs::remove_dir_all(&job.out).unwrap();
+
+        let twice = Job { update: Some(nsp(&d, "up.nsp", &[big_base()])), ..job };
+        assert!(error(&twice).contains("não é um update"));
+    }
+
+    #[test]
+    fn failing_does_not_leave_an_empty_output_folder() {
+        let d = dir("empty-out");
+        let full = Job { free_space: Some(|_| Ok(Space { free: 1, block: 1 })), ..job(&d, &base_nca(&base_romfs())) };
+        assert!(error(&full).contains("sem espaço"));
+        assert!(!full.out.exists());
+        assert!(is_cancelled(&extract(&job(&d, &base_nca(&base_romfs())), &mut keys(), &mut |done, _| done < 12).unwrap_err()));
+        assert!(!full.out.exists());
+    }
+
+    #[test]
     fn nothing_chosen_is_error() {
         let d = dir("parts-none");
         for p in [parts(false, false, &[]), parts(false, true, &["nada"])] {
@@ -1418,7 +1476,8 @@ pub(crate) mod tests {
         let d = dir("bad-out");
         fs::write(d.join("file"), "").unwrap();
         let job = Job { out: d.join("file").join("sub"), ..job(&d, &base_nca(&base_romfs())) };
-        assert!(error(&job).contains("sub: "), "{}", error(&job));
+        // Not by its path: errors are copied into bug reports.
+        assert!(error(&job).starts_with("pasta de saída: "), "{}", error(&job));
     }
 
     #[test]

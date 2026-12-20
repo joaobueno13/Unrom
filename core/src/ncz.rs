@@ -1,6 +1,7 @@
 //! NCZ, the compressed NCA of NSZ and XCZ files. Reads give the bytes of the original NCA back,
 //! encrypted again, so that everything else works as if the file had never been compressed.
 use crate::bktr::for_runs;
+use crate::clock::do_not_count_this_thread;
 use crate::crypto::ctr_apply;
 use crate::io::{Storage, SubFile, bad, check_window, u32le, u64le};
 use ruzstd::decoding::{FrameDecoder, StreamingDecoder};
@@ -297,7 +298,14 @@ fn unpack_all(blocks: &mut [(&SubFile, &mut [u8])]) -> io::Result<()> {
     thread::scope(|scope| {
         let mut shares = blocks.chunks_mut(share);
         let first = shares.next();
-        let others: Vec<_> = shares.map(|part| thread::Builder::new().spawn_scoped(scope, move || open(part))).collect();
+        let others: Vec<_> = shares
+            .map(|part| {
+                thread::Builder::new().spawn_scoped(scope, move || {
+                    do_not_count_this_thread();
+                    open(part)
+                })
+            })
+            .collect();
         let mut result = first.map_or(Ok(()), open);
         for other in others {
             result = result.and(other?.join().unwrap_or_else(|_| Err(io::Error::other("erro interno"))));

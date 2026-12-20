@@ -15,6 +15,7 @@ import android.os.PowerManager
 import android.os.SystemClock
 import android.provider.OpenableColumns
 import android.text.format.Formatter
+import androidx.annotation.StringRes
 import androidx.core.app.NotificationCompat
 import java.io.IOException
 import java.util.concurrent.CancellationException
@@ -87,15 +88,22 @@ class ExtractionService : Service() {
         Extraction.publish(end)
     }
 
+    /** Never throws: what is already done has to be told, even when the rest is cancelled. */
     private suspend fun runAll(requests: List<Request>, marker: RunMarker): State {
-        val started = SystemClock.elapsedRealtime()
-        val results = requests.mapIndexed { i, request ->
+        val results = mutableListOf<Result>()
+        for ((i, request) in requests.withIndex()) {
+            if (Extraction.cancelRequested) break
             Extraction.publish(State.Checking)
-            if (!timedOut && !Extraction.cancelRequested) show(State.Checking)
-            val end = runOne(request, getString(R.string.queue_position, i + 1, requests.size, request.title), marker)
-            Result(request.title, (end as? State.Failed)?.message)
+            if (!timedOut) show(State.Checking)
+            val end = try {
+                runOne(request, getString(R.string.queue_position, i + 1, requests.size, request.title), marker)
+            } catch (_: CancellationException) {
+                break
+            }
+            results += Result(request.title, (end as? State.Failed)?.message)
         }
-        return State.QueueDone(results, SystemClock.elapsedRealtime() - started)
+        val stopped = getString(if (timedOut) R.string.timed_out else R.string.cancelled).takeIf { results.size < requests.size }
+        return State.QueueDone(results, requests.size, stopped)
     }
 
     /** Only a cancellation is thrown. */
@@ -161,8 +169,12 @@ class ExtractionService : Service() {
         }
     }
 
-    private fun show(state: State) =
-        startForeground(NOTIFICATION, notification(state), ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
+    private fun show(state: State) {
+        try {
+            startForeground(NOTIFICATION, notification(state), ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
+        } catch (_: IllegalStateException) { // the time limit ended just now; onTimeout deals with it
+        }
+    }
 
     private fun notification(state: State): Notification {
         val open = packageManager.getLaunchIntentForPackage(packageName)?.let {
@@ -181,7 +193,7 @@ class ExtractionService : Service() {
                     .setProgress(100, percent(state), false)
             }
             is State.Done -> builder.setContentTitle(getString(R.string.done))
-            is State.QueueDone -> builder.setContentTitle(getString(R.string.done)).setContentText(queueText(state))
+            is State.QueueDone -> builder.setContentTitle(getString(queueTitle(state))).setContentText(queueText(state))
             State.Cancelled -> builder.setContentTitle(getString(R.string.cancelled))
             is State.Failed -> builder.setContentTitle(getString(R.string.failed)).setContentText(state.message)
             State.Cancelling -> builder.setContentTitle(getString(R.string.cancelling)).setProgress(0, 0, true)
@@ -253,7 +265,12 @@ fun Context.openInputs(uris: List<Uri>, names: List<String>): List<ParcelFileDes
     }
 }
 
-fun Context.queueText(state: State.QueueDone): String {
-    val good = state.results.count { it.error == null }
-    return getString(R.string.queue_result, good, state.results.size)
+@StringRes
+fun queueTitle(state: State.QueueDone): Int = when {
+    state.stopped != null -> R.string.cancelled
+    state.results.none { it.error == null } -> R.string.failed
+    else -> R.string.done
 }
+
+fun Context.queueText(state: State.QueueDone): String =
+    getString(R.string.queue_result, state.results.count { it.error == null }, state.total)

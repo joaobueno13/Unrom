@@ -8,6 +8,8 @@ class Summary(
     val bundledUpdate: Boolean,
     /** Output paths that appeared more than once; the last one was kept. */
     val overwritten: Array<String>,
+    /** Milliseconds before extracting: opening, decompressing solid files, checking hashes. */
+    val prepareMs: Long = 0,
     /** Milliseconds in each step; reading and writing overlap. */
     val readMs: Long = 0,
     val decodeMs: Long = 0,
