@@ -6,6 +6,7 @@ use crate::nca::{FS_PFS0, FS_ROMFS, Nca, PROGRAM, PUBLIC_DATA, View};
 use crate::pfs::{Entry, read_pfs0};
 use crate::pump::pump;
 use crate::romfs::RomFs;
+use crate::scan::dlc_version;
 use std::{
     fs::{self, File, OpenOptions},
     io,
@@ -93,6 +94,7 @@ pub fn extract(job: &Job, keys: &mut Keys, progress: &mut dyn FnMut(u64, u64) ->
     for p in &job.dlcs {
         dlcs.extend(in_file(&p.name, open_dlcs(open_ncas(p, keys)?, base.program_id))?);
     }
+    let dlcs = newest(dlcs);
 
     let total = size(&game, &dlcs, 1);
 
@@ -318,11 +320,18 @@ pub(crate) fn open_ncas(input: &Input, keys: &mut Keys) -> io::Result<Vec<Nca>> 
 fn base_program(ncas: Vec<Nca>) -> io::Result<(Nca, bool)> {
     let (patches, bases): (Vec<_>, Vec<_>) =
         ncas.into_iter().filter(|n| n.content_type == PROGRAM).partition(Nca::is_patch);
-    let Some(base) = bases.into_iter().min_by_key(|n| n.program_id) else {
+    let ids: Vec<u64> = bases.iter().map(|n| n.program_id).collect();
+    // An update that only brings code looks like a second base, but has no RomFS.
+    let Some(base) = bases.into_iter().min_by_key(|n| (n.program_id, !has_romfs(n))) else {
         return bad("nenhum programa base encontrado (é um update ou uma DLC?)");
     };
-    let has_update = patches.iter().any(|n| n.program_id == base.program_id);
+    let id = base.program_id;
+    let has_update = patches.iter().any(|n| n.program_id == id) || ids.iter().filter(|&&i| i == id).count() > 1;
     Ok((base, has_update))
+}
+
+fn has_romfs(nca: &Nca) -> bool {
+    matches!(nca.has_section(FS_ROMFS), Ok(true))
 }
 
 /// What to write for the game itself.
@@ -350,7 +359,7 @@ pub(crate) fn open_romfs(nca: &Nca) -> io::Result<Option<RomFs<View>>> {
 fn open_update(ncas: Vec<Nca>, base: &Nca, base_has_romfs: bool) -> io::Result<Game> {
     let id = base.program_id;
     let programs = ncas.into_iter().filter(|n| n.content_type == PROGRAM && n.program_id == id);
-    let Some(u) = programs.max_by_key(Nca::is_patch) else {
+    let Some(u) = programs.max_by_key(|n| (n.is_patch(), !has_romfs(n))) else {
         return bad(format!("update é de outro jogo (esperado {id:016x})"));
     };
     let romfs = match u.patched_romfs(base)? {
@@ -364,21 +373,32 @@ fn open_update(ncas: Vec<Nca>, base: &Nca, base_has_romfs: bool) -> io::Result<G
     Ok(Game { exefs: open_exefs(&u)?, romfs })
 }
 
-fn open_dlcs(ncas: Vec<Nca>, base_id: u64) -> io::Result<Vec<(u64, RomFs<View>)>> {
-    let mut out = Vec::new();
+/// A DLC with its id and version.
+type Dlc = (u64, u32, RomFs<View>);
+
+/// The DLCs of this game; a file may hold several games.
+fn open_dlcs(ncas: Vec<Nca>, base_id: u64) -> io::Result<Vec<Dlc>> {
+    let (mut out, mut other) = (Vec::new(), None);
     for n in ncas.iter().filter(|n| n.content_type == PUBLIC_DATA) {
         // DLC ids are the game's id + 0x1000 + DLC number.
         if n.program_id.wrapping_sub(0x1000) & !0xFFF != base_id & !0xFFF {
-            return bad(format!("DLC {:016x} é de outro jogo", n.program_id));
-        }
-        if let Some(r) = open_romfs(n)? {
-            out.push((n.program_id, r));
+            other = Some(n.program_id);
+        } else if let Some(r) = open_romfs(n)? {
+            out.push((n.program_id, dlc_version(&ncas, n.program_id), r));
         }
     }
-    if out.is_empty() {
-        return bad("nenhuma DLC encontrada");
+    match other {
+        _ if !out.is_empty() => Ok(out),
+        Some(id) => bad(format!("DLC {id:016x} é de outro jogo")),
+        None => bad("nenhuma DLC encontrada"),
     }
-    Ok(out)
+}
+
+/// Leaves out a DLC when another file has a newer version of it.
+fn newest(dlcs: Vec<Dlc>) -> Vec<(u64, RomFs<View>)> {
+    let versions: Vec<_> = dlcs.iter().map(|d| (d.0, d.1)).collect();
+    let old = |id, version| versions.iter().any(|v| v.0 == id && v.1 > version);
+    dlcs.into_iter().filter(|d| !old(d.0, d.1)).map(|(id, _, r)| (id, r)).collect()
 }
 
 /// (rights id, title key) from a common RSA-2048 ticket; personalized tickets are skipped.
@@ -611,7 +631,7 @@ pub(crate) mod tests {
     fn sparse_base_alone_asks_for_the_update() {
         let d = dir("sparse-alone");
         let e = error(&job(&d, &sparse_base(a_bin())));
-        assert!(e.contains("base.nsp") && e.contains("update"), "{e}");
+        assert!(e.contains("base.nsp") && e.contains("é preciso um update"), "{e}");
         assert!(!d.join("out").exists());
     }
 

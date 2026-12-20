@@ -74,7 +74,7 @@ impl Nca {
             return bad("seção de update precisa da ROM base");
         }
         if s.whole.sparse.as_ref().is_some_and(|m| m.has_holes()) {
-            return bad("esta ROM vem sem os trechos que o update substitui; escolha também o update");
+            return bad("esta ROM vem sem alguns trechos; é preciso um update que os traga");
         }
         s.decompress(View::Section(s.whole.slice(s.off, s.len)?)).map(Some)
     }

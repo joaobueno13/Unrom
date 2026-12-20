@@ -89,10 +89,14 @@ class ExtractorViewModel(private val app: Application) : AndroidViewModel(app) {
     private fun importKeys(uri: Uri, import: (InputStream) -> Unit) {
         viewModelScope.launch(Dispatchers.IO) {
             val error = try {
-                app.contentResolver.openInputStream(uri)?.use(import)
-                    ?: throw IOException(app.getString(R.string.cannot_open, app.displayName(uri)))
+                val input = try {
+                    app.contentResolver.openInputStream(uri)
+                } catch (_: Exception) { // providers throw all sorts of things, with the user's folders in the message
+                    null
+                }
+                (input ?: throw IOException(app.getString(R.string.cannot_open, app.displayName(uri)))).use(import)
                 null
-            } catch (e: Exception) { // providers throw all sorts of things
+            } catch (e: Exception) {
                 e.message ?: app.getString(R.string.internal_error)
             }
             refreshKeys(error)

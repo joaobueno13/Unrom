@@ -7,7 +7,7 @@ import android.os.Build
 import android.widget.Toast
 
 /** Everything up to the last part of a path; the folders are the user's business. */
-private val FOLDERS = Regex("/(storage|sdcard|data)/[^:;\\n]*/")
+private val FOLDERS = Regex("/(storage|sdcard|data)/((?!/storage/)[^:\\n])*(?!/storage/)/")
 
 /** What a bug report needs. Keys never get into error messages, and folders are cut here. */
 fun errorReport(message: String, app: String, device: String, android: String): String =

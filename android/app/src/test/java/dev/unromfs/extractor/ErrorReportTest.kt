@@ -19,6 +19,8 @@ class ErrorReportTest {
             "erro; sobrou …/unromfs-incompleto (negado)",
             first("erro; sobrou /storage/1234-ABCD/a/unromfs-incompleto (negado)"),
         )
+        assertEquals("…/romfs já existe", first("/storage/emulated/0/Ana; fotos/Jogo/romfs já existe"))
+        assertEquals("…/romfs já existe; sobrou …/dlc", first("/storage/emulated/0/a/romfs já existe; sobrou /storage/emulated/0/a/dlc"))
         assertEquals("jogo.nsp: romfs/sub/b.txt: ruim", first("jogo.nsp: romfs/sub/b.txt: ruim"))
     }
 

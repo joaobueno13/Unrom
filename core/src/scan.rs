@@ -147,9 +147,22 @@ fn game_id(id: u64) -> u64 {
     id & !0xFFF
 }
 
+/// 0 if the file does not say.
+pub(crate) fn dlc_version(ncas: &[Nca], id: u64) -> u32 {
+    version(&metas(ncas), id)
+}
+
+fn metas(ncas: &[Nca]) -> Vec<Meta> {
+    ncas.iter().filter(|n| n.content_type == META).filter_map(meta).collect()
+}
+
+fn version(metas: &[Meta], id: u64) -> u32 {
+    metas.iter().find(|m| m.id == id).map_or(0, |m| m.version)
+}
+
 fn parts(ncas: &[Nca]) -> Vec<Part> {
-    let metas: Vec<Meta> = ncas.iter().filter(|n| n.content_type == META).filter_map(meta).collect();
-    let version = |id| metas.iter().find(|m| m.id == id).map_or(0, |m| m.version);
+    let metas = metas(ncas);
+    let version = |id| version(&metas, id);
     let mut parts = Vec::new();
     let mut bases = Vec::new();
     for n in ncas {
@@ -172,7 +185,14 @@ fn parts(ncas: &[Nca]) -> Vec<Part> {
         }
     }
     // Extraction takes the lowest one, so the others cannot be offered.
-    parts.extend(bases.into_iter().min().map(|id| Part { game: game_id(id), role: Role::Base, version: 0 }));
+    if let Some(&id) = bases.iter().min() {
+        let game = game_id(id);
+        parts.push(Part { game, role: Role::Base, version: 0 });
+        // Twice the same program: the base and an update that only brings code.
+        if bases.iter().filter(|&&b| b == id).count() > 1 {
+            parts.push(Part { game, role: Role::Update, version: version(game | 0x800) });
+        }
+    }
     parts
 }
 
@@ -217,6 +237,7 @@ fn icon(files: &RomFs<View>) -> Option<Vec<u8>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::extract::{Job, extract};
     use crate::extract::tests::{BASE_ID, base_nca, base_romfs, build_nca, dir, dlc_nca, exefs_sec, keys, nsp, pfs_sec, romfs_sec, update_nca};
     use crate::romfs::tests::build_files;
 
@@ -290,6 +311,63 @@ mod tests {
         nsp(&d, "b-jogo.nsp", &[base(), meta_nca(BASE_ID, 0, APPLICATION)]);
         let s = scan(&d, &mut keys()).unwrap();
         assert_eq!((file(&s.games[0].rom), file(&s.games[0].update)), ("b-jogo.nsp".into(), "a-update.nsp".into()));
+    }
+
+    /// DLC that says which version it is in `file`'s name, so that a test can see which one won.
+    fn dlc(n: u64, version: u32, file: &str) -> [Vec<u8>; 2] {
+        let id = BASE_ID + 0x1000 + n;
+        [dlc_nca(id, file), meta_nca(id, version, 0x82)]
+    }
+
+    fn run(d: &Path, update: bool, dlcs: &[&str], rom: &str) -> crate::extract::Stats {
+        let input = |name: &str| Input::open(&d.join(name)).unwrap();
+        let job = Job {
+            rom: input(rom),
+            update: update.then(|| input(rom)),
+            dlcs: dlcs.iter().map(|n| input(n)).collect(),
+            out: d.join("out"),
+            merge_dlc: false,
+            free_space: None,
+        };
+        extract(&job, &mut keys(), &mut |_, _| true).unwrap()
+    }
+
+    #[test]
+    fn old_dlc_in_a_pack_does_not_replace_the_new_one() {
+        let d = dir("scan-old-dlc");
+        nsp(&d, "base.nsp", &[base()]);
+        nsp(&d, "dlc1.nsp", &dlc(1, 0x10000, "new.bin"));
+        nsp(&d, "pack.nsp", &[dlc(1, 0, "old.bin"), dlc(2, 0, "two.bin")].concat());
+        let stats = run(&d, false, &["dlc1.nsp", "pack.nsp"], "base.nsp");
+        assert!(d.join("out/dlc/0100000000002001/romfs/new.bin").exists());
+        assert!(!d.join("out/dlc/0100000000002001/romfs/old.bin").exists());
+        assert!(d.join("out/dlc/0100000000002002/romfs/two.bin").exists());
+        assert!(stats.overwritten.is_empty());
+    }
+
+    #[test]
+    fn code_only_update_next_to_the_base() {
+        let d = dir("scan-code-all");
+        let code = build_nca(PROGRAM, BASE_ID, vec![exefs_sec(b"NEWCODE!")]);
+        for (name, ncas) in [("a.nsp", [code.clone(), base()]), ("b.nsp", [base(), code])] {
+            nsp(&d, name, &ncas);
+            let game = scan(&d.join(name), &mut keys()).unwrap().games.remove(0);
+            assert_eq!((file(&game.rom), file(&game.update)), (name.into(), name.into()));
+            for (update, main) in [(false, b"MAINCODE"), (true, b"NEWCODE!")] {
+                let _ = fs::remove_dir_all(d.join("out"));
+                assert_eq!(run(&d, update, &[], name).bundled_update, !update);
+                assert_eq!(fs::read(d.join("out/exefs/main")).unwrap(), main);
+                assert!(d.join("out/romfs/a.bin").exists());
+            }
+        }
+    }
+
+    #[test]
+    fn dlcs_of_other_games_in_a_collection_are_skipped() {
+        let d = dir("scan-collection");
+        nsp(&d, "all.nsp", &[base(), dlc_nca(BASE_ID + 0x1001, "x"), dlc_nca(BASE_ID + 0x21001, "y")]);
+        run(&d, false, &["all.nsp"], "all.nsp");
+        assert_eq!(fs::read_dir(d.join("out/dlc")).unwrap().count(), 1);
     }
 
     #[test]
