@@ -129,10 +129,10 @@ fn table(file: &SubFile, at: u64, count: u64, entry: u64) -> io::Result<Vec<u8>>
 /// Where each part of the NCA comes from, the NCA's size and how much data the sections take.
 fn runs(table: &[u8]) -> io::Result<(Vec<Run>, u64, u64)> {
     let mut runs = vec![Run { at: 0, source: Source::Header }];
-    let (mut end, mut data) = (0, 0);
+    let (mut end, mut data, mut first) = (0, 0, true);
     for (i, s) in table.as_chunks::<0x40>().0.iter().enumerate() {
         let (at, size) = (u64le(s, 0), u64le(s, 8));
-        let Some(to) = at.checked_add(size).filter(|_| at >= end && size > 0) else {
+        let Some(to) = at.checked_add(size).filter(|_| at >= end) else {
             return bad(format!("NCZ: seção {i} fora de ordem"));
         };
         let key = match u64le(s, 0x10) {
@@ -140,15 +140,18 @@ fn runs(table: &[u8]) -> io::Result<(Vec<Run>, u64, u64)> {
             3 | 4 => Some((s[0x20..0x30].try_into().unwrap(), u64::from_be_bytes(s[0x30..0x38].try_into().unwrap()))),
             c => return bad(format!("NCZ: criptografia {c} não suportada")),
         };
+        if size == 0 {
+            continue;
+        }
         // What was before the first section is stored too, with no encryption.
-        if i == 0 && at > HEADER {
+        if first && at > HEADER {
             runs.push(Run { at: HEADER, source: Source::Data { at: 0, key: None } });
             data = at - HEADER;
-        } else if i > 0 && at > end.max(HEADER) {
+        } else if !first && at > end.max(HEADER) {
             runs.push(Run { at: end.max(HEADER), source: Source::Gap });
         }
         // Of the first section, only what comes after the header; of the others, everything.
-        let from = if i == 0 { at.max(HEADER).min(to) } else { at };
+        let from = if first { at.max(HEADER).min(to) } else { at };
         if to > HEADER {
             let skip = at.max(HEADER) - from;
             runs.push(Run { at: at.max(HEADER), source: Source::Data { at: data + skip, key } });
@@ -157,7 +160,7 @@ fn runs(table: &[u8]) -> io::Result<(Vec<Run>, u64, u64)> {
             Some(data) => data,
             None => return bad("NCZ: seções grandes demais"),
         };
-        end = to;
+        (end, first) = (to, false);
     }
     if end <= HEADER {
         return bad("NCZ: sem dados");
@@ -171,7 +174,9 @@ fn open_blocks(rest: &SubFile, data_len: u64) -> io::Result<Body> {
         return bad(format!("NCZ: bloco de 2^{} bytes não suportado", h[3]));
     }
     let (size, count, end) = (1u64 << h[3], u32le(&h, 4) as u64, u64le(&h, 8));
-    if end < data_len || count != end.div_ceil(size) {
+    // nsz does not count what the second section has before the header's end, when the first is tiny.
+    let end = end.max(data_len);
+    if count != end.div_ceil(size) {
         return bad("NCZ: quantidade de blocos não bate");
     }
     let sizes = table(rest, 0x18, count, 4)?;
@@ -282,6 +287,10 @@ fn read_blocks(blocks: &[SubFile], size: usize, end: u64, cache: &Mutex<Cache>, 
 }
 
 fn unpack_all(blocks: &mut [(&SubFile, &mut [u8])]) -> io::Result<()> {
+    if let [] | [_] = blocks {
+        // Most reads: asking for the number of threads would cost more than the rest.
+        return blocks.iter_mut().try_for_each(|(block, out)| unpack(block, out));
+    }
     let threads = thread::available_parallelism().map_or(1, |n| n.get().min(MAX_THREADS));
     let share = blocks.len().div_ceil(threads).max(1);
     let open = |part: &mut [(&SubFile, &mut [u8])]| part.iter_mut().try_for_each(|(block, out)| unpack(block, out));
@@ -354,7 +363,8 @@ pub(crate) mod tests {
             if let Some(ctr) = ctr {
                 ctr_apply(key, ctr, at, &mut plain);
             }
-            let skip = if i == 0 { HEADER.saturating_sub(at).min(size) } else { 0 };
+            let first = sections.iter().position(|s| s.1 > 0) == Some(i);
+            let skip = if first { HEADER.saturating_sub(at).min(size) } else { 0 };
             data.extend(&plain[skip as usize..]);
         }
         let Some(exponent) = block else {
@@ -368,7 +378,8 @@ pub(crate) mod tests {
         out.extend(b"NCZBLOCK\x02\x01\0");
         out.push(exponent);
         out.extend((blocks.len() as u32).to_le_bytes());
-        out.extend((data.len() as u64).to_le_bytes());
+        // nsz writes this even when the data is longer: see the second and third of `layouts`.
+        out.extend((nca.len() as u64 - HEADER).min(data.len() as u64).to_le_bytes());
         blocks.iter().for_each(|b| out.extend((b.len() as u32).to_le_bytes()));
         out.extend(blocks.concat());
         out
@@ -392,11 +403,12 @@ pub(crate) mod tests {
         nca
     }
 
-    fn layouts() -> [Vec<Section>; 4] {
+    fn layouts() -> [Vec<Section>; 5] {
         [
             vec![(0xC00, 0x20000, Some(7)), (0x20C00, 0x2F400, Some(1 << 40))], // crosses the header
             vec![(0xC00, 0x1000, Some(7)), (0x1C00, 0x4E400, Some(9))],         // ends before it
             vec![(0xC00, 0x1000, Some(7)), (0x1C00, 0x1000, None), (0x2C00, 0x4D400, Some(9))],
+            vec![(0xC00, 0, None), (0xC00, 0x20000, Some(7)), (0x20C00, 0, Some(3)), (0x20C00, 0x2F400, Some(8))],
             vec![(0x8000, 0x10010, None), (0x18010, 0x37FF0, Some(5))], // starts after it
         ]
     }

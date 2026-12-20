@@ -111,17 +111,20 @@ fn run(
         let ncas = open_ncas(p, keys)?;
         dlcs.extend(in_file(&p.name, dlc_ncas(ncas, base.program_id))?.into_iter().map(|d| (p.name.as_str(), d)));
     }
-    let dlcs = &mut newest(dlcs);
+    let mut dlc_ncas = newest(dlcs);
 
     let mut bufs = [vec![0; BUF], vec![0; BUF]];
-    let solid: Vec<_> = [(rom, &mut base)]
+    let mut solid: Vec<_> = [(rom, &mut base)]
         .into_iter()
         .chain(update.as_mut().map(|(name, nca)| (*name, nca)))
-        .chain(dlcs.iter_mut().map(|(name, d)| (*name, &mut d.nca)))
-        .filter(|(_, nca)| nca.raw.is_solid())
+        .chain(dlc_ncas.iter_mut().map(|(name, d)| (*name, &mut d.nca)))
         .collect();
+    // What comes out is not known yet; it tends to have about the same size.
+    let guess = solid.iter().map(|(_, nca)| nca.raw.len()).fold(0, u64::saturating_add);
+    solid.retain(|(_, nca)| nca.raw.is_solid());
     let unpacked = solid.iter().map(|(_, nca)| nca.raw.len()).fold(0, u64::saturating_add);
     if !solid.is_empty() {
+        let progress: &mut dyn FnMut(u64) -> bool = &mut |done| progress(done, unpacked.saturating_add(guess));
         unpack(job, solid, unpacked, partial, &mut bufs, progress)?;
     }
     let progress: &mut dyn FnMut(u64, u64) -> bool =
@@ -139,7 +142,7 @@ fn run(
     if game.romfs.is_none() {
         game.romfs = in_file(rom, open_romfs(&base))?;
     }
-    let dlcs: Vec<_> = dlcs
+    let dlcs: Vec<_> = dlc_ncas
         .iter()
         .filter_map(|(name, d)| in_file(name, open_romfs(&d.nca)).transpose().map(|r| Ok((d.nca.program_id, r?))))
         .collect::<io::Result<_>>()?;
@@ -153,10 +156,7 @@ fn run(
     partial.ours = true;
     write_all(&mut w, &game, &dlcs, job.merge_dlc)?;
     let stats = w.stats;
-    if unpacked > 0 {
-        drop((game, dlcs, base, update)); // closes the files about to be deleted
-        fs::remove_dir_all(partial.dir.join(UNPACKED))?;
-    }
+    drop((game, dlcs, base, update, dlc_ncas)); // closes the decompressed files, about to be deleted
     publish(&partial.dir, &job.out)?;
     Ok(stats)
 }
@@ -171,11 +171,9 @@ fn unpack(
     total: u64,
     partial: &mut Partial,
     bufs: &mut [Vec<u8>; 2],
-    progress: &mut dyn FnMut(u64, u64) -> bool,
+    progress: &mut dyn FnMut(u64) -> bool,
 ) -> io::Result<()> {
-    // What comes out of them is not known yet; it tends to have about the same size.
-    let total_guess = total.saturating_mul(2);
-    partial.prepare(&mut || progress(0, total_guess))?;
+    partial.prepare(&mut || progress(0))?;
     check_space(job, |block| total.saturating_add(block.saturating_mul(solid.len() as u64 + 2)))?;
     let dir = partial.dir.join(UNPACKED);
     partial.ours = true;
@@ -185,7 +183,7 @@ fn unpack(
         let path = dir.join(format!("{i}.nca"));
         let step = &mut |n: u64| {
             done += n;
-            report(progress, done, total_guess)
+            if progress(done) { Ok(()) } else { Err(cancelled()) }
         };
         let mut write = || {
             let mut out = File::create_new(&path)?;
@@ -307,8 +305,9 @@ fn publish(partial: &Path, out: &Path) -> io::Result<()> {
             return Err(e);
         }
     }
-    // Empty by now, and the result is already complete: failing here would only mislead.
-    let _ = fs::remove_dir(partial);
+    // The result is already complete, so failing here would only mislead. If decompressed files are
+    // left, the next run deletes them.
+    let _ = fs::remove_dir_all(partial);
     Ok(())
 }
 
@@ -989,6 +988,22 @@ pub(crate) mod tests {
             let &(done, total) = calls.last().unwrap();
             assert!(done == total && calls.is_sorted_by_key(|c| c.0) && calls.iter().all(|c| c.0 <= c.1), "{calls:?}");
         }
+    }
+
+    #[test]
+    fn progress_does_not_fall_back_when_only_the_dlc_is_solid() {
+        let d = dir("ncz-mixed");
+        let solid = ncz_job(&d, None);
+        let rom = nsp(&d, "blocks.nsz", &[ncz(&big_base(), Some(14))]);
+        let mut last = 0.0;
+        let job = Job { rom, update: None, ..solid };
+        extract(&job, &mut keys(), &mut |done, total| {
+            let now = done as f64 / total as f64;
+            assert!(now > last - 0.05, "{last} -> {now}");
+            last = now;
+            true
+        })
+        .unwrap();
     }
 
     #[test]
