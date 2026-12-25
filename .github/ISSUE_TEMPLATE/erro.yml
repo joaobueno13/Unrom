@@ -1,0 +1,46 @@
+name: Relatar erro / Report a bug
+description: Algo falhou no Unrom / Something failed in Unrom
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        **Nunca envie** keys, ROMs, arquivos extraídos dos jogos ou links para eles.
+        **Never send** keys, ROMs, files extracted from games, or links to them.
+  - type: textarea
+    id: error
+    attributes:
+      label: Texto do botão "Copiar erro" / Text from the "Copy error" button
+      description: Já traz a mensagem, a versão do app, o aparelho e a versão do Android. / It already has the message, the app version, the device and the Android version.
+    validations:
+      required: true
+  - type: dropdown
+    id: format
+    attributes:
+      label: Formato do arquivo / File format
+      multiple: true
+      options: [.nsp, .xci, .nsz, .xcz]
+    validations:
+      required: true
+  - type: dropdown
+    id: extras
+    attributes:
+      label: Usou update ou DLCs? / Did you use an update or DLCs?
+      options:
+        - Não / No
+        - Update
+        - DLCs
+        - Update + DLCs
+    validations:
+      required: true
+  - type: textarea
+    id: notes
+    attributes:
+      label: O que você estava fazendo / What you were doing
+  - type: checkboxes
+    id: clean
+    attributes:
+      label: Antes de enviar / Before sending
+      options:
+        - label: Não incluí keys, ROMs, arquivos de jogos nem links para eles. / I did not include keys, ROMs, game files or links to them.
+          required: true

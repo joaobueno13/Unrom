@@ -1,5 +1,7 @@
 # Unrom
 
+**Português** · [English](README.en.md)
+
 App Android que extrai as pastas `romfs` e `exefs` de arquivos `.nsp`, `.xci`, `.nsz` e `.xcz` do Nintendo Switch, com update e DLCs. Funciona sem internet, em português e em inglês, conforme o idioma do aparelho.
 
 > [!IMPORTANT]
@@ -16,7 +18,7 @@ App Android que extrai as pastas `romfs` e `exefs` de arquivos `.nsp`, `.xci`, `
 
 Precisa de Android 11 ou mais novo, em aparelho de 64 bits (`arm64-v8a`).
 
-1. Baixe o `.apk` da página de versões do projeto e abra no celular.
+1. Baixe o `.apk` da [versão mais nova](https://github.com/joaobueno13/Unrom/releases/latest) e abra no celular.
 2. Se o Android pedir, permita instalar apps dessa fonte.
 3. Ao abrir, ative **Acesso a todos os arquivos**. O app lê os jogos e grava milhares de arquivos direto nas pastas do aparelho, e o Android exige essa permissão para isso.
 
@@ -58,7 +60,7 @@ O próximo passo é medir a velocidade no celular para saber o que vale acelerar
 
 ## Relatar erros
 
-Abra uma *issue* no GitHub com:
+[Abra uma *issue*](https://github.com/joaobueno13/Unrom/issues/new/choose) no GitHub com:
 
 - o texto do botão **Copiar erro**, que já traz a mensagem, a versão do app, o aparelho e a versão do Android, sem as suas pastas;
 - o formato do arquivo (`.nsp`, `.xci`, `.nsz` ou `.xcz`) e se usou update ou DLCs.

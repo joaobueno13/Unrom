@@ -45,10 +45,10 @@ Código pronto em 19/12/2026 e testado no celular em 20/12/2026. Falta só medir
 
 ## 1.4: nome e inglês
 
-Código pronto em 25/12/2026. Falta rodar no celular.
+Código pronto e testado no celular em 25/12/2026.
 
 - [x] **Nome novo:** de UnromFS para Unrom.
-- [x] **Inglês**, além do português, conforme o idioma do aparelho. O CLI e os documentos continuam em português.
+- [x] **Inglês**, além do português, conforme o idioma do aparelho. O README também tem versão em inglês; o CLI e os outros documentos continuam em português.
 
 ## Visual, aos poucos
 
