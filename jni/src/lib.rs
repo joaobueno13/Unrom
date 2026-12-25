@@ -158,7 +158,7 @@ fn new_job(env: &mut Env, files: Vec<File>, names: &JObjectArray<JString>, has_u
     }
     let mut inputs = inputs.into_iter();
     let Some(rom) = inputs.next() else {
-        return Err(io::Error::other("erro interno").into());
+        return Err(io::Error::other(t!("erro interno", "internal error")).into());
     };
     Ok(Job {
         rom,
