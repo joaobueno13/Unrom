@@ -7,16 +7,16 @@ plugins {
 }
 
 android {
-    namespace = "dev.unromfs.extractor"
+    namespace = "dev.unrom.extractor"
     compileSdk = 37
     ndkVersion = "30.0.16248370"
 
     defaultConfig {
-        applicationId = "dev.unromfs.extractor"
+        applicationId = "dev.unrom.extractor"
         minSdk = 30
         targetSdk = 37
-        versionCode = 4
-        versionName = "1.3.0"
+        versionCode = 5
+        versionName = "1.4.0"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
     buildTypes {
@@ -51,7 +51,7 @@ abstract class BuildRust @Inject constructor(private val exec: ExecOperations) :
                 environment("ANDROID_NDK_HOME", ndk.get().asFile.path)
                 commandLine(
                     listOf("cargo", "ndk", "-P", "30") + targets +
-                        listOf("-o", output.get().asFile.path, "build", "--release", "--locked", "-p", "unromfs-jni", "--config", noHome),
+                        listOf("-o", output.get().asFile.path, "build", "--release", "--locked", "-p", "unrom-jni", "--config", noHome),
                 )
             }
         } catch (e: Exception) {

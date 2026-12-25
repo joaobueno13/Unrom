@@ -3,7 +3,7 @@
 **Status:** aprovado pelo usuário em 2026-12-19, com licença MIT.
 
 ## Intenção
-Deixar o UnromFS pronto para ser distribuído como APK no GitHub. Publicar fica para depois, com outro sim do usuário.
+Deixar o Unrom pronto para ser distribuído como APK no GitHub. Publicar fica para depois, com outro sim do usuário.
 
 ## O que muda
 - **Espaço livre:** a conta arredonda cada arquivo e pasta para o bloco do sistema de arquivos. No exFAT, milhares de arquivos pequenos ocupam muito mais que a soma dos tamanhos. O total do progresso continua sendo a soma dos tamanhos.

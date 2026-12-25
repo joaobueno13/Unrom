@@ -35,7 +35,7 @@ pub(crate) fn pump<S: Storage, W: Write + Send>(
     let _ = free_tx.send(second.as_mut_slice());
     thread::scope(|scope| {
         // `Builder` reports a thread the system refuses to start; `Scope::spawn` would panic.
-        let writer = thread::Builder::new().name("unromfs-escrita".into()).spawn_scoped(scope, move || {
+        let writer = thread::Builder::new().name("unrom-escrita".into()).spawn_scoped(scope, move || {
             for (buf, n) in full_rx {
                 timed(&WRITE, || out.write_all(&buf[..n]))?;
                 if free_tx.send(buf).is_err() {
@@ -65,12 +65,12 @@ pub(crate) fn pump<S: Storage, W: Write + Send>(
             cur = free_rx.recv().ok();
         }
         drop(full_tx);
-        let written = writer.join().unwrap_or_else(|_| Err(io::Error::other("erro interno")));
+        let written = writer.join().unwrap_or_else(|_| Err(io::Error::other(t!("erro interno", "internal error"))));
         // The writer's error is the cause; a failed send here is only its symptom.
         written.and(read)?;
         match done == len {
             true => Ok(()),
-            false => Err(io::Error::other("erro interno")),
+            false => Err(io::Error::other(t!("erro interno", "internal error"))),
         }
     })
 }

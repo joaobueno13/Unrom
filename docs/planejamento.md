@@ -26,7 +26,7 @@ Esses dois só entram quando aparecer um jogo que precise deles.
 
 ## 1.2: NSZ e XCZ
 
-Código pronto em 19/12/2026. Espera prova com jogo real.
+Código pronto em 19/12/2026. Testado no celular com `.nsz` e `.xcz` reais em 25/12/2026.
 
 - [x] **Abrir `.nsz` e `.xcz`** como ROM base, update e DLC.
 
@@ -36,19 +36,25 @@ Medido no PC com 264 MiB: NSP 285 MiB/s, NSZ em blocos 165 MiB/s, NSZ *solid* 10
 
 ## 1.3: controle e desempenho
 
-Código pronto em 19/12/2026. Falta rodar no celular.
+Código pronto em 19/12/2026 e testado no celular em 20/12/2026. Falta só medir a velocidade.
 
-- [ ] **Medir no celular antes de otimizar.** O app já mostra, no fim, o tempo de ler, decifrar, gravar e criar arquivos; falta rodar e comparar. A gravação em outra thread, da 1.0.0, só foi medida no PC.
+- [ ] **Medir no celular antes de otimizar.** O app já mostra, no fim, o tempo de ler, decifrar, gravar e criar arquivos; falta anotar e comparar. A gravação em outra thread, da 1.0.0, só foi medida no PC.
 - [x] **Escolher o que extrair:** só `exefs`, só `romfs` ou algumas pastas.
 - [x] **Conferir os hashes do jogo**, opcional e desligado por padrão, porque deixa a extração mais lenta.
 - [x] **Fila de jogos**, um depois do outro.
+
+## 1.4: nome e inglês
+
+Código pronto em 25/12/2026. Falta rodar no celular.
+
+- [x] **Nome novo:** de UnromFS para Unrom.
+- [x] **Inglês**, além do português, conforme o idioma do aparelho. O CLI e os documentos continuam em português.
 
 ## Visual, aos poucos
 
 Entra junto com as versões acima, sem atrasar nenhuma:
 
 - [x] Cores do próprio Android e tema escuro sem clarão ao abrir.
-- [ ] Inglês, além do português.
 - [ ] Letras grandes sem quebrar a tela.
 
 ## Fora do plano

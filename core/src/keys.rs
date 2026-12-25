@@ -18,7 +18,7 @@ impl Keys {
         for (line, name, val) in parse_lines(title.unwrap_or(""), "title.keys")? {
             match (hex(&name).map(TryInto::try_into), val.try_into()) {
                 (Ok(Ok(rid)), Ok(key)) => titles.insert(rid, key),
-                _ => return bad(format!("title.keys:{line}: esperado `rights id = title key`")),
+                _ => return bad(t!("title.keys:{line}: esperado `rights id = title key`", "title.keys:{line}: expected `rights id = title key`")),
             };
         }
         let raw = parse_lines(prod, "prod.keys")?.into_iter().map(|(_, name, val)| (name, val)).collect();
@@ -37,7 +37,7 @@ impl Keys {
     pub fn validate(&self) -> io::Result<()> {
         match self.header_key() {
             Some(_) => Ok(()),
-            None => bad("prod.keys sem header_key"),
+            None => bad(t!("prod.keys sem header_key", "prod.keys has no header_key")),
         }
     }
 
@@ -129,10 +129,10 @@ fn parse_lines(text: &str, file: &str) -> io::Result<Vec<(usize, String, Vec<u8>
             continue;
         }
         let Some((name, val)) = line.split_once('=') else {
-            return bad(format!("{file}:{}: esperado `nome = hex`", n + 1));
+            return bad(t!("{file}:{}: esperado `nome = hex`", "{file}:{}: expected `name = hex`", n + 1));
         };
         let val = hex(val.trim()).map_err(|_| {
-            io::Error::new(io::ErrorKind::InvalidData, format!("{file}:{}: hex inválido", n + 1))
+            io::Error::new(io::ErrorKind::InvalidData, t!("{file}:{}: hex inválido", "{file}:{}: invalid hex", n + 1))
         })?;
         out.push((n + 1, name.trim().to_ascii_lowercase(), val));
     }
@@ -141,11 +141,11 @@ fn parse_lines(text: &str, file: &str) -> io::Result<Vec<(usize, String, Vec<u8>
 
 pub(crate) fn hex(s: &str) -> io::Result<Vec<u8>> {
     if !s.len().is_multiple_of(2) || !s.is_ascii() {
-        return bad("hex inválido");
+        return bad(t!("hex inválido", "invalid hex"));
     }
     (0..s.len())
         .step_by(2)
-        .map(|i| u8::from_str_radix(&s[i..i + 2], 16).or_else(|_| bad("hex inválido")))
+        .map(|i| u8::from_str_radix(&s[i..i + 2], 16).or_else(|_| bad(t!("hex inválido", "invalid hex"))))
         .collect()
 }
 

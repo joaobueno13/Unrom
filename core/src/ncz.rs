@@ -107,7 +107,7 @@ impl Ncz {
     pub fn open(file: SubFile) -> io::Result<Self> {
         let head = file.read_vec(HEADER, 0x10)?;
         if &head[..8] != b"NCZSECTN" {
-            return bad("NCZ: magic inválido");
+            return bad(t!("NCZ: magic inválido", "NCZ: invalid magic"));
         }
         let table = table(&file, HEADER + 0x10, u64le(&head, 8), 0x40)?;
         let body_at = HEADER + 0x10 + table.len() as u64;
@@ -123,7 +123,7 @@ impl Ncz {
 fn table(file: &SubFile, at: u64, count: u64, entry: u64) -> io::Result<Vec<u8>> {
     match count.checked_mul(entry) {
         Some(len) if len <= MAX_TABLE.min(file.len()) => file.read_vec(at, len as usize),
-        _ => bad("NCZ: tabela além do fim ou grande demais"),
+        _ => bad(t!("NCZ: tabela além do fim ou grande demais", "NCZ: table past the end or too big")),
     }
 }
 
@@ -134,12 +134,12 @@ fn runs(table: &[u8]) -> io::Result<(Vec<Run>, u64, u64)> {
     for (i, s) in table.as_chunks::<0x40>().0.iter().enumerate() {
         let (at, size) = (u64le(s, 0), u64le(s, 8));
         let Some(to) = at.checked_add(size).filter(|_| at >= end) else {
-            return bad(format!("NCZ: seção {i} fora de ordem"));
+            return bad(t!("NCZ: seção {i} fora de ordem", "NCZ: section {i} out of order"));
         };
         let key = match u64le(s, 0x10) {
             0 | 1 => None,
             3 | 4 => Some((s[0x20..0x30].try_into().unwrap(), u64::from_be_bytes(s[0x30..0x38].try_into().unwrap()))),
-            c => return bad(format!("NCZ: criptografia {c} não suportada")),
+            c => return bad(t!("NCZ: criptografia {c} não suportada", "NCZ: encryption {c} is not supported")),
         };
         if size == 0 {
             continue;
@@ -159,12 +159,12 @@ fn runs(table: &[u8]) -> io::Result<(Vec<Run>, u64, u64)> {
         }
         data = match data.checked_add(to - from) {
             Some(data) => data,
-            None => return bad("NCZ: seções grandes demais"),
+            None => return bad(t!("NCZ: seções grandes demais", "NCZ: sections are too big")),
         };
         (end, first) = (to, false);
     }
     if end <= HEADER {
-        return bad("NCZ: sem dados");
+        return bad(t!("NCZ: sem dados", "NCZ: no data"));
     }
     Ok((runs, end, data))
 }
@@ -172,13 +172,13 @@ fn runs(table: &[u8]) -> io::Result<(Vec<Run>, u64, u64)> {
 fn open_blocks(rest: &SubFile, data_len: u64) -> io::Result<Body> {
     let h = rest.read_vec(8, 0x10)?;
     if !BLOCK_EXPONENTS.contains(&h[3]) {
-        return bad(format!("NCZ: bloco de 2^{} bytes não suportado", h[3]));
+        return bad(t!("NCZ: bloco de 2^{} bytes não suportado", "NCZ: block of 2^{} bytes is not supported", h[3]));
     }
     let (size, count, end) = (1u64 << h[3], u32le(&h, 4) as u64, u64le(&h, 8));
     // nsz does not count what the second section has before the header's end, when the first is tiny.
     let end = end.max(data_len);
     if count != end.div_ceil(size) {
-        return bad("NCZ: quantidade de blocos não bate");
+        return bad(t!("NCZ: quantidade de blocos não bate", "NCZ: wrong number of blocks"));
     }
     let sizes = table(rest, 0x18, count, 4)?;
     let mut at = 0x18 + sizes.len() as u64;
@@ -207,7 +207,7 @@ impl Storage for Ncz {
         let Inner { file, runs, end, body } = &*self.inner;
         for_runs(runs, |r| r.at, *end, self.start + pos, buf, |i, skip, part| match &runs[i].source {
             Source::Header => file.read_at(skip, part),
-            Source::Gap => bad("NCZ: falta um trecho entre as seções"),
+            Source::Gap => bad(t!("NCZ: falta um trecho entre as seções", "NCZ: a part is missing between the sections")),
             Source::Data { at, key } => {
                 body.read_at(at + skip, part)?;
                 if let Some((key, ctr)) = key {
@@ -258,7 +258,7 @@ impl Stream {
 }
 
 fn corrupt(e: io::Error) -> io::Error {
-    io::Error::new(io::ErrorKind::InvalidData, format!("dados comprimidos corrompidos ({e})"))
+    io::Error::new(io::ErrorKind::InvalidData, t!("dados comprimidos corrompidos ({e})", "corrupted compressed data ({e})"))
 }
 
 fn read_blocks(blocks: &[SubFile], size: usize, end: u64, cache: &Mutex<Cache>, pos: u64, buf: &mut [u8]) -> io::Result<()> {
@@ -308,7 +308,7 @@ fn unpack_all(blocks: &mut [(&SubFile, &mut [u8])]) -> io::Result<()> {
             .collect();
         let mut result = first.map_or(Ok(()), open);
         for other in others {
-            result = result.and(other?.join().unwrap_or_else(|_| Err(io::Error::other("erro interno"))));
+            result = result.and(other?.join().unwrap_or_else(|_| Err(io::Error::other(t!("erro interno", "internal error")))));
         }
         result
     })

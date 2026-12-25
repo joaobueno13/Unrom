@@ -17,7 +17,7 @@ pub fn u64le(b: &[u8], o: usize) -> u64 {
 pub fn check_window(pos: u64, len: u64, total: u64) -> io::Result<()> {
     match pos.checked_add(len) {
         Some(end) if end <= total => Ok(()),
-        _ => bad(format!("trecho {pos:#x}+{len:#x} além do fim {total:#x} (arquivo incompleto?)")),
+        _ => bad(t!("trecho {pos:#x}+{len:#x} além do fim {total:#x} (arquivo incompleto?)", "range {pos:#x}+{len:#x} is past the end {total:#x} (incomplete file?)")),
     }
 }
 
@@ -77,10 +77,10 @@ impl Storage for SubFile {
 /// Rejects names that could escape the output folder (crafted RomFS/PFS0).
 pub fn safe_name(name: &str) -> io::Result<&str> {
     if name.is_empty() || name == "." || name == ".." || name.contains(['/', '\\', '\0', ':']) {
-        return bad(format!("nome de arquivo inválido: {name:?}"));
+        return bad(t!("nome de arquivo inválido: {name:?}", "invalid file name: {name:?}"));
     }
     if name.len() > 255 {
-        return bad("nome de arquivo longo demais");
+        return bad(t!("nome de arquivo longo demais", "file name is too long"));
     }
     Ok(name)
 }

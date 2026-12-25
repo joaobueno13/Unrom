@@ -1,8 +1,8 @@
 [package]
-name = "unromfs-cli"
-version = "1.3.0"
+name = "unrom-cli"
+version = "1.4.0"
 license = "MIT"
 edition = "2024"
 
 [dependencies]
-unromfs-core = { path = "../core" }
+unrom-core = { path = "../core" }

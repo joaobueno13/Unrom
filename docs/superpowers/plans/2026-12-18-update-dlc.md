@@ -2,7 +2,7 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Goal:** `unromfs-cli extract` aplica o update sobre a base e extrai DLCs nos modos A e C.
+**Goal:** `unrom-cli extract` aplica o update sobre a base e extrai DLCs nos modos A e C.
 
 **Architecture:** `bktr.rs` expõe `Patched`, um `Storage` que resolve cada leitura na seção da base ou na do update. `nca.rs` monta essa visão; `extract.rs` escolhe as fontes e os destinos. `romfs.rs` continua genérico.
 
@@ -95,7 +95,7 @@
 - Produces: `parse_extract(args: &[String]) -> Result<ExtractArgs, String>`, com `ExtractArgs { job: Job, prod: PathBuf, title: Option<PathBuf> }`.
 
 - [ ] **Step 1:** testes `parses_all_flags` (duas `--dlc` na ordem, `--merge-dlc`), `keys_flag_is_required`, `unknown_flag_and_missing_value_are_errors`.
-- [ ] **Step 2:** `cargo test -p unromfs-cli` → FAIL.
+- [ ] **Step 2:** `cargo test -p unrom-cli` → FAIL.
 - [ ] **Step 3:** implementar com `std`; avisar cada sobrescrita em stderr; atualizar `USAGE`.
 - [ ] **Step 4:** `cargo test`, depois `cargo clippy --all-targets -- -D warnings` → limpo.
 - [ ] **Step 5:** commit `CLI: flags de update, DLC e mesclagem`.

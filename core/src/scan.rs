@@ -1,4 +1,5 @@
 //! Finds games in a folder: which file is the base, the update and the DLCs, plus name and icon.
+use crate::lang;
 use crate::extract::{Input, open_ncas, open_romfs};
 use crate::io::{Storage, bad, u32le, u64le};
 use crate::keys::Keys;
@@ -18,7 +19,7 @@ const APPLICATION: u8 = 0x80;
 const PATCH: u8 = 0x81;
 /// The console's own limit is half of this.
 const MAX_ICON: u64 = 256 << 10;
-/// Languages to show, best first: icon name and position in control.nacp.
+/// Languages to show, best first when the app is in Portuguese: icon name and position in control.nacp.
 const LANGUAGES: [(&str, usize); 4] =
     [("BrazilianPortuguese", 15), ("Portuguese", 10), ("AmericanEnglish", 0), ("BritishEnglish", 1)];
 
@@ -123,7 +124,7 @@ fn open(file: &Path, keys: &mut Keys) -> io::Result<Vec<Nca>> {
     let name = file.file_name().unwrap_or_default().to_string_lossy().into_owned();
     let mut input = match Input::open(file) {
         Ok(input) => input,
-        Err(e) => return bad(format!("{name}: não foi possível abrir ({:?})", e.kind())),
+        Err(e) => return bad(t!("{name}: não foi possível abrir ({:?})", "{name}: could not be opened ({:?})", e.kind())),
     };
     input.name = name;
     open_ncas(&input, keys)
@@ -214,6 +215,15 @@ fn title(ncas: &[Nca], game: u64) -> (Option<String>, Option<Vec<u8>>) {
     (name(&files), icon(&files))
 }
 
+/// [`LANGUAGES`] with the one in use first.
+fn languages() -> [(&'static str, usize); 4] {
+    let mut all = LANGUAGES;
+    if lang::english() {
+        all.rotate_left(2);
+    }
+    all
+}
+
 fn name(files: &RomFs<View>) -> Option<String> {
     let nacp = files.read("control.nacp", 1 << 20)?;
     let name = |i: usize| {
@@ -222,11 +232,11 @@ fn name(files: &RomFs<View>) -> Option<String> {
         let text = text.replace(char::is_control, " ").trim().to_owned();
         (!text.is_empty()).then_some(text)
     };
-    LANGUAGES.into_iter().map(|l| l.1).chain(0..16).find_map(name)
+    languages().into_iter().map(|l| l.1).chain(0..16).find_map(name)
 }
 
 fn icon(files: &RomFs<View>) -> Option<Vec<u8>> {
-    let best = LANGUAGES.iter().find_map(|l| files.read(&format!("icon_{}.dat", l.0), MAX_ICON));
+    let best = languages().iter().find_map(|l| files.read(&format!("icon_{}.dat", l.0), MAX_ICON));
     best.or_else(|| files.paths().filter(|n| n.starts_with("icon_")).find_map(|n| files.read(n, MAX_ICON)))
 }
 

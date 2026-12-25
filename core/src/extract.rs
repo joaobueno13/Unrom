@@ -81,7 +81,7 @@ pub struct Space {
 }
 
 /// Everything is written here, inside `out`, and only moved to its final name when complete.
-pub const PARTIAL: &str = "unromfs-incompleto";
+pub const PARTIAL: &str = "unrom-partial";
 
 const OUTPUTS: [&str; 3] = ["exefs", "romfs", "dlc"];
 
@@ -97,7 +97,7 @@ pub fn extract(job: &Job, keys: &mut Keys, progress: &mut dyn FnMut(u64, u64) ->
     for sub in OUTPUTS {
         let p = job.out.join(sub);
         if p.exists() {
-            return bad(format!("{} já existe; escolha outra pasta de saída", p.display()));
+            return bad(t!("{} já existe; escolha outra pasta de saída", "{} already exists; choose another output folder", p.display()));
         }
     }
     let mut partial = Partial { dir: job.out.join(PARTIAL), ours: false, new_out: false };
@@ -111,7 +111,7 @@ pub fn extract(job: &Job, keys: &mut Keys, progress: &mut dyn FnMut(u64, u64) ->
         && r.kind() != io::ErrorKind::NotFound
     {
         // Not a plain cancellation any more: the user has to know what is taking up space.
-        e = io::Error::other(format!("{e}; sobrou {} ({r})", partial.dir.display()));
+        e = io::Error::other(t!("{e}; sobrou {} ({r})", "{e}; left behind: {} ({r})", partial.dir.display()));
     }
     if partial.new_out {
         let _ = fs::remove_dir(&job.out); // only works if it is empty
@@ -123,7 +123,7 @@ pub fn extract(job: &Job, keys: &mut Keys, progress: &mut dyn FnMut(u64, u64) ->
 pub fn folders(job: &Job, keys: &mut Keys) -> io::Result<BTreeMap<String, u64>> {
     let mut inputs = Inputs::open(job, keys)?;
     if inputs.ncas(job).iter().any(|(_, nca)| nca.raw.is_solid()) {
-        return bad("este arquivo comprimido (NSZ solid) só mostra as pastas depois de extraído");
+        return bad(t!("este arquivo comprimido (NSZ solid) só mostra as pastas depois de extraído", "this compressed file (solid NSZ) only shows its folders after it is extracted"));
     }
     let (game, dlcs) = inputs.contents(job)?;
     let mut all = BTreeMap::new();
@@ -200,7 +200,7 @@ impl<'a> Inputs<'a> {
             all.retain(|d| d.1.dirs() > 0);
         }
         if game.exefs.is_none() && game.romfs.is_none() && all.is_empty() {
-            return bad("não há nada para extrair com essas opções");
+            return bad(t!("não há nada para extrair com essas opções", "there is nothing to extract with these options"));
         }
         Ok((game, all))
     }
@@ -255,7 +255,7 @@ fn verify(ncas: &[(&str, &mut Nca)], bufs: &mut [Vec<u8>; 2], progress: &mut dyn
     let mut done = 0;
     for (name, nca) in ncas {
         let Some(want) = nca.hash else {
-            return in_file(name, bad("o arquivo não traz o hash para conferir; desligue a conferência para extrair assim mesmo"));
+            return in_file(name, bad(t!("o arquivo não traz o hash para conferir; desligue a conferência para extrair assim mesmo", "the file has no hash to check against; turn off checking to extract it anyway")));
         };
         let mut sha = Sha256::new();
         let step = &mut |n: u64| {
@@ -269,7 +269,7 @@ fn verify(ncas: &[(&str, &mut Nca)], bufs: &mut [Vec<u8>; 2], progress: &mut dyn
         if sha.finalize()[..16] != want {
             return in_file(
                 name,
-                bad("o conteúdo não bate com o hash: o dump tem defeito ou foi modificado; desligue a conferência para extrair assim mesmo"),
+                bad(t!("o conteúdo não bate com o hash: o dump tem defeito ou foi modificado; desligue a conferência para extrair assim mesmo", "the contents do not match the hash: the dump is damaged or was modified; turn off checking to extract it anyway")),
             );
         }
     }
@@ -328,7 +328,9 @@ fn unpack(
 }
 
 /// In errors, which are copied into bug reports, instead of the user's folder.
-const OUT_NAME: &str = "pasta de saída";
+fn out_name() -> String {
+    t!("pasta de saída", "output folder")
+}
 
 /// The folder everything is written to.
 struct Partial {
@@ -351,7 +353,7 @@ impl Partial {
         if let Ok(found) = fs::symlink_metadata(&self.dir) {
             if !found.is_dir() {
                 // A link here leads to files that are not ours to delete.
-                return bad(format!("{name} não é uma pasta criada pelo UnromFS; mova ou renomeie"));
+                return bad(t!("{name} não é uma pasta criada pelo Unrom; mova ou renomeie", "{name} is not a folder created by Unrom; move or rename it"));
             }
             match remove_tree(&self.dir, &mut || if go_on() { Ok(()) } else { Err(cancelled()) }) {
                 Err(e) if !is_cancelled(&e) => return in_file(&name, Err(e)),
@@ -360,7 +362,7 @@ impl Partial {
         }
         let out = self.dir.parent().unwrap_or(&self.dir);
         self.new_out = !out.exists();
-        in_file(OUT_NAME, fs::create_dir_all(out))
+        in_file(&out_name(), fs::create_dir_all(out))
     }
 }
 
@@ -369,10 +371,10 @@ fn check_space(job: &Job, needed: impl Fn(u64) -> u64) -> io::Result<()> {
     let Some(free_space) = job.free_space else {
         return Ok(());
     };
-    let Space { free, block } = in_file(OUT_NAME, free_space(&job.out))?;
+    let Space { free, block } = in_file(&out_name(), free_space(&job.out))?;
     let needed = needed(block.max(1));
     match free < needed {
-        true => bad(format!("sem espaço: precisa de {needed} bytes, há {free} livres")),
+        true => bad(t!("sem espaço: precisa de {needed} bytes, há {free} livres", "not enough space: {needed} bytes needed, {free} free")),
         false => Ok(()),
     }
 }
@@ -425,7 +427,7 @@ fn publish(partial: &Path, out: &Path) -> io::Result<()> {
     for sub in &done {
         let to = out.join(sub);
         if to.exists() {
-            return bad(format!("{} já existe; foi criado durante a extração", to.display()));
+            return bad(t!("{} já existe; foi criado durante a extração", "{} already exists; it was created during the extraction", to.display()));
         }
     }
     for (i, sub) in done.iter().enumerate() {
@@ -433,7 +435,7 @@ fn publish(partial: &Path, out: &Path) -> io::Result<()> {
         if let Err(mut e) = in_file(&to.display().to_string(), fs::rename(partial.join(sub), &to)) {
             for moved in &done[..i] {
                 if let Err(undo) = fs::rename(out.join(moved), partial.join(moved)) {
-                    e = io::Error::new(e.kind(), format!("{e}; sobrou {} ({undo})", out.join(moved).display()));
+                    e = io::Error::new(e.kind(), t!("{e}; sobrou {} ({undo})", "{e}; left behind: {} ({undo})", out.join(moved).display()));
                 }
             }
             return Err(e);
@@ -516,7 +518,7 @@ fn close(_file: File) -> io::Result<()> {
 }
 
 fn cancelled() -> io::Error {
-    io::Error::new(io::ErrorKind::Interrupted, "cancelado")
+    io::Error::new(io::ErrorKind::Interrupted, t!("cancelado", "cancelled"))
 }
 
 /// `fs::remove_dir_all` that calls `check` before each entry.
@@ -570,7 +572,7 @@ fn base_program(ncas: Vec<Nca>) -> io::Result<(Nca, bool)> {
     let ids: Vec<u64> = bases.iter().map(|n| n.program_id).collect();
     // An update that only brings code looks like a second base, but has no RomFS.
     let Some(base) = bases.into_iter().min_by_key(|n| (n.program_id, !n.lists_section(FS_ROMFS))) else {
-        return bad("nenhum programa base encontrado (é um update ou uma DLC?)");
+        return bad(t!("nenhum programa base encontrado (é um update ou uma DLC?)", "no base program found (is it an update or a DLC?)"));
     };
     let id = base.program_id;
     let has_update = patches.iter().any(|n| n.program_id == id) || ids.iter().filter(|&&i| i == id).count() > 1;
@@ -603,7 +605,7 @@ fn update_program(ncas: Vec<Nca>, id: u64) -> io::Result<Nca> {
     let programs = ncas.into_iter().filter(|n| n.content_type == PROGRAM && n.program_id == id);
     match programs.max_by_key(|n| (n.is_patch(), !n.lists_section(FS_ROMFS))) {
         Some(update) => Ok(update),
-        None => bad(format!("update é de outro jogo (esperado {id:016x})")),
+        None => bad(t!("update é de outro jogo (esperado {id:016x})", "the update is for another game (expected {id:016x})")),
     }
 }
 
@@ -617,7 +619,7 @@ fn open_update(update: &Nca, base: &Nca, parts: &Parts) -> io::Result<Game> {
     }
     // An update patches the base's RomFS; a full one means the base was passed again.
     if !update.is_patch() && update.lists_section(FS_ROMFS) && base.lists_section(FS_ROMFS) {
-        return bad("não é um update (parece a ROM base)");
+        return bad(t!("não é um update (parece a ROM base)", "not an update (it looks like the base ROM)"));
     }
     if parts.exefs {
         game.exefs = open_exefs(update)?;
@@ -644,8 +646,8 @@ fn dlc_ncas(ncas: Vec<Nca>, base_id: u64) -> io::Result<Vec<Dlc>> {
     }
     match other {
         _ if !out.is_empty() => Ok(out),
-        Some(id) => bad(format!("DLC {id:016x} é de outro jogo")),
-        None => bad("nenhuma DLC encontrada"),
+        Some(id) => bad(t!("DLC {id:016x} é de outro jogo", "DLC {id:016x} is for another game")),
+        None => bad(t!("nenhuma DLC encontrada", "no DLC found")),
     }
 }
 
@@ -782,7 +784,7 @@ pub(crate) mod tests {
 
     /// Fresh folder for one test; `nsp` writes inputs there and `job` outputs to `out`.
     pub fn dir(tag: &str) -> PathBuf {
-        let d = std::env::temp_dir().join(format!("unromfs-extract-{}-{tag}", std::process::id()));
+        let d = std::env::temp_dir().join(format!("unrom-extract-{}-{tag}", std::process::id()));
         let _ = fs::remove_dir_all(&d);
         fs::create_dir_all(&d).unwrap();
         d
@@ -1534,7 +1536,7 @@ pub(crate) mod tests {
         assert!(err.to_string().contains("header_key"));
     }
 
-    /// Synthetic inputs for the Android tests: `cargo test -p unromfs-core fixtures -- --ignored`
+    /// Synthetic inputs for the Android tests: `cargo test -p unrom-core fixtures -- --ignored`
     #[test]
     #[ignore = "writes into android/"]
     fn write_android_fixtures() {
@@ -1547,15 +1549,15 @@ pub(crate) mod tests {
         fs::write(assets.join("keys.txt"), prod_keys()).unwrap();
     }
 
-    /// Many small files plus big ones, for timing: set UNROMFS_BIG to the file to write and run
-    /// `cargo test --release -p unromfs-core big_rom -- --ignored`
+    /// Many small files plus big ones, for timing: set UNROM_BIG to the file to write and run
+    /// `cargo test --release -p unrom-core big_rom -- --ignored`
     #[test]
     #[ignore = "writes hundreds of MB"]
     fn write_big_rom() {
-        let path = PathBuf::from(std::env::var_os("UNROMFS_BIG").expect("UNROMFS_BIG"));
+        let path = PathBuf::from(std::env::var_os("UNROM_BIG").expect("UNROM_BIG"));
         let count = |name: &str, default: usize| std::env::var(name).map_or(default, |v| v.parse().expect(name));
-        let sizes: Vec<usize> = std::iter::repeat_n(5000, count("UNROMFS_BIG_SMALL", 40_000))
-            .chain(std::iter::repeat_n(250 << 20, count("UNROMFS_BIG_LARGE", 2)))
+        let sizes: Vec<usize> = std::iter::repeat_n(5000, count("UNROM_BIG_SMALL", 40_000))
+            .chain(std::iter::repeat_n(250 << 20, count("UNROM_BIG_LARGE", 2)))
             .collect();
         let nca = base_nca(&romfs::tests::build_flat(&sizes));
         fs::write(path, build_pfs(b"PFS0", 0x18, &[("0.nca", &nca)])).unwrap();

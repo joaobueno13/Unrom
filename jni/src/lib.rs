@@ -1,7 +1,7 @@
-//! JNI bridge for `dev.unromfs.extractor.Native`.
+//! JNI bridge for `dev.unrom.extractor.Native`.
 #![cfg(unix)]
-use unromfs_core::extract::{self, Input, Job, Parts, Space};
-use unromfs_core::{io::SubFile, keys::Keys, scan};
+use unrom_core::extract::{self, Input, Job, Parts, Space};
+use unrom_core::{io::SubFile, keys::Keys, lang, scan, t};
 use jni::errors::ErrorPolicy;
 use jni::objects::{JClass, JIntArray, JLongArray, JObject, JObjectArray, JString, JValue};
 use jni::strings::JNIString;
@@ -58,7 +58,7 @@ impl<T: Default> ErrorPolicy<T, Error> for Throw {
                 env.throw_new(jni_str!("java/util/concurrent/CancellationException"), jni_str!("cancelado"))
             }
             Error::Io(e) => env.throw_new(jni_str!("java/io/IOException"), JNIString::from(e.to_string())),
-            Error::Jni => env.throw_new(jni_str!("java/io/IOException"), jni_str!("erro interno")),
+            Error::Jni => env.throw_new(jni_str!("java/io/IOException"), JNIString::from(t!("erro interno", "internal error"))),
         };
         Ok(T::default())
     }
@@ -69,7 +69,7 @@ impl<T: Default> ErrorPolicy<T, Error> for Throw {
         _payload: Box<dyn Any + Send + 'static>,
     ) -> jni::errors::Result<T> {
         // The payload could quote file contents, so it is not passed on.
-        let _ = env.throw_new(jni_str!("java/io/IOException"), jni_str!("erro interno"));
+        let _ = env.throw_new(jni_str!("java/io/IOException"), JNIString::from(t!("erro interno", "internal error")));
         Ok(T::default())
     }
 }
@@ -82,7 +82,7 @@ fn load_keys(env: &Env, prod: &JString, title: &JString) -> Result<Keys, Error> 
 }
 
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_dev_unromfs_extractor_Native_checkKeys<'l>(
+pub extern "system" fn Java_dev_unrom_extractor_Native_checkKeys<'l>(
     mut env: EnvUnowned<'l>,
     _class: JClass<'l>,
     prod: JString<'l>,
@@ -93,7 +93,7 @@ pub extern "system" fn Java_dev_unromfs_extractor_Native_checkKeys<'l>(
 
 #[unsafe(no_mangle)]
 #[allow(clippy::too_many_arguments)] // mirrors the Kotlin signature
-pub extern "system" fn Java_dev_unromfs_extractor_Native_extract<'l>(
+pub extern "system" fn Java_dev_unrom_extractor_Native_extract<'l>(
     mut env: EnvUnowned<'l>,
     _class: JClass<'l>,
     fds: JIntArray<'l>,
@@ -131,7 +131,7 @@ pub extern "system" fn Java_dev_unromfs_extractor_Native_extract<'l>(
         let overwritten = strings(env, stats.overwritten.iter().map(|p| p.to_string_lossy()))?;
         let ms = |t: std::time::Duration| JValue::Long(t.as_millis() as jlong);
         Ok(env.new_object(
-            jni_str!("dev/unromfs/extractor/Summary"),
+            jni_str!("dev/unrom/extractor/Summary"),
             jni_sig!("(JJZ[Ljava/lang/String;JJJJJ)V"),
             &[
                 JValue::Long(stats.files as jlong),
@@ -174,7 +174,7 @@ fn new_job(env: &mut Env, files: Vec<File>, names: &JObjectArray<JString>, has_u
 
 /// First-level folders of the RomFS these files make.
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_dev_unromfs_extractor_Native_folders<'l>(
+pub extern "system" fn Java_dev_unrom_extractor_Native_folders<'l>(
     mut env: EnvUnowned<'l>,
     _class: JClass<'l>,
     fds: JIntArray<'l>,
@@ -187,11 +187,11 @@ pub extern "system" fn Java_dev_unromfs_extractor_Native_folders<'l>(
         let files = own_files(env, &fds)?;
         let job = new_job(env, files, &names, has_update)?;
         let folders = extract::folders(&job, &mut load_keys(env, &prod, &title)?)?;
-        let list = env.new_object_array(folders.len() as i32, jni_str!("dev/unromfs/extractor/Folder"), JObject::null())?;
+        let list = env.new_object_array(folders.len() as i32, jni_str!("dev/unrom/extractor/Folder"), JObject::null())?;
         for (i, (name, size)) in folders.iter().enumerate() {
             let name = JString::new(env, name)?;
             let folder = env.new_object(
-                jni_str!("dev/unromfs/extractor/Folder"),
+                jni_str!("dev/unrom/extractor/Folder"),
                 jni_sig!("(Ljava/lang/String;J)V"),
                 &[JValue::Object(&name), JValue::Long(*size as jlong)],
             )?;
@@ -206,7 +206,7 @@ pub extern "system" fn Java_dev_unromfs_extractor_Native_folders<'l>(
 
 /// Games found in a folder, or in one file.
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_dev_unromfs_extractor_Native_scan<'l>(
+pub extern "system" fn Java_dev_unrom_extractor_Native_scan<'l>(
     mut env: EnvUnowned<'l>,
     _class: JClass<'l>,
     path: JString<'l>,
@@ -216,7 +216,7 @@ pub extern "system" fn Java_dev_unromfs_extractor_Native_scan<'l>(
     env.with_env(|env| -> Result<JObject<'l>, Error> {
         let mut keys = load_keys(env, &prod, &title)?;
         let found = scan::scan(Path::new(&path.try_to_string(env)?), &mut keys)?;
-        let games = env.new_object_array(found.games.len() as i32, jni_str!("dev/unromfs/extractor/Game"), JObject::null())?;
+        let games = env.new_object_array(found.games.len() as i32, jni_str!("dev/unrom/extractor/Game"), JObject::null())?;
         for (i, game) in found.games.iter().enumerate() {
             env.with_local_frame(16, |env| -> Result<(), Error> {
                 let game = new_game(env, game)?;
@@ -225,8 +225,8 @@ pub extern "system" fn Java_dev_unromfs_extractor_Native_scan<'l>(
         }
         let failed = strings(env, &found.failed)?;
         Ok(env.new_object(
-            jni_str!("dev/unromfs/extractor/Scan"),
-            jni_sig!("([Ldev/unromfs/extractor/Game;[Ljava/lang/String;)V"),
+            jni_str!("dev/unrom/extractor/Scan"),
+            jni_sig!("([Ldev/unrom/extractor/Game;[Ljava/lang/String;)V"),
             &[JValue::Object(&games), JValue::Object(&failed)],
         )?)
     })
@@ -243,7 +243,7 @@ fn new_game<'l>(env: &mut Env<'l>, game: &scan::Game) -> Result<JObject<'l>, Err
     let update = string(env, game.update.as_ref().map(|p| p.to_string_lossy()))?;
     let dlcs = strings(env, game.dlcs.iter().map(|p| p.to_string_lossy()))?;
     Ok(env.new_object(
-        jni_str!("dev/unromfs/extractor/Game"),
+        jni_str!("dev/unrom/extractor/Game"),
         jni_sig!("(Ljava/lang/String;[BLjava/lang/String;Ljava/lang/String;J[Ljava/lang/String;)V"),
         &[
             JValue::Object(&name),
@@ -276,7 +276,7 @@ fn strings<'l>(
 
 /// `[written, total]`; the total is 0 until the inputs have been checked.
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_dev_unromfs_extractor_Native_progress<'l>(
+pub extern "system" fn Java_dev_unrom_extractor_Native_progress<'l>(
     mut env: EnvUnowned<'l>,
     _class: JClass<'l>,
 ) -> JLongArray<'l> {
@@ -289,8 +289,13 @@ pub extern "system" fn Java_dev_unromfs_extractor_Native_progress<'l>(
 }
 
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_dev_unromfs_extractor_Native_cancel<'l>(_env: EnvUnowned<'l>, _class: JClass<'l>) {
+pub extern "system" fn Java_dev_unrom_extractor_Native_cancel<'l>(_env: EnvUnowned<'l>, _class: JClass<'l>) {
     CANCEL.store(true, Relaxed);
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_dev_unrom_extractor_Native_setEnglish<'l>(_env: EnvUnowned<'l>, _class: JClass<'l>, on: jboolean) {
+    lang::set_english(on);
 }
 
 fn own_files(env: &Env, fds: &JIntArray) -> Result<Vec<File>, Error> {
@@ -306,7 +311,7 @@ struct Running;
 impl Running {
     fn start() -> io::Result<Self> {
         if RUNNING.swap(true, SeqCst) {
-            return Err(io::Error::other("já há uma extração em andamento"));
+            return Err(io::Error::other(t!("já há uma extração em andamento", "an extraction is already running")));
         }
         CANCEL.store(false, Relaxed);
         DONE.store(0, Relaxed);

@@ -10,5 +10,5 @@ dependencyResolutionManagement {
         mavenCentral()
     }
 }
-rootProject.name = "UnromFS"
+rootProject.name = "Unrom"
 include(":app")

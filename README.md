@@ -1,9 +1,9 @@
-# UnromFS
+# Unrom
 
-App Android que extrai as pastas `romfs` e `exefs` de arquivos `.nsp`, `.xci`, `.nsz` e `.xcz` do Nintendo Switch, com update e DLCs. Funciona sem internet.
+App Android que extrai as pastas `romfs` e `exefs` de arquivos `.nsp`, `.xci`, `.nsz` e `.xcz` do Nintendo Switch, com update e DLCs. Funciona sem internet, em português e em inglês, conforme o idioma do aparelho.
 
 > [!IMPORTANT]
-> **Traga as suas próprias ROMs e keys.** O UnromFS não inclui, não baixa e não indica onde conseguir jogos ou keys. Ele é para dumps feitos por você, dos jogos que você comprou, com as keys do seu próprio console. Pedidos de jogos, keys ou links serão fechados.
+> **Traga as suas próprias ROMs e keys.** O Unrom não inclui, não baixa e não indica onde conseguir jogos ou keys. Ele é para dumps feitos por você, dos jogos que você comprou, com as keys do seu próprio console. Pedidos de jogos, keys ou links serão fechados.
 
 ## Sobre o projeto
 
@@ -41,20 +41,20 @@ Precisa de Android 11 ou mais novo, em aparelho de 64 bits (`arm64-v8a`).
 
 **Vários jogos:** se a pasta tiver mais de um, marque os que quiser. Eles são extraídos um depois do outro, cada um na sua subpasta. Se um falhar, os outros continuam.
 
-Enquanto extrai, tudo fica em `unromfs-incompleto/`, e só vai para o lugar final quando termina. O app não grava por cima de `romfs`, `exefs` ou `dlc` que já existam na saída.
+Enquanto extrai, tudo fica em `unrom-partial/`, e só vai para o lugar final quando termina. O app não grava por cima de `romfs`, `exefs` ou `dlc` que já existam na saída.
 
 ## Limites
 
 - Alguns `.nsz` e `.xcz` (os do tipo *solid*) precisam ser descompactados antes. O app faz isso sozinho, mas leva mais tempo e usa, durante a extração, um espaço extra do tamanho do jogo.
 - Algumas ROMs (romfs esparso) vêm sem os trechos que o update substitui. Elas só extraem junto com o update; sem ele, o app avisa.
-- Romfs comprimido, romfs esparso, `.nsz` e `.xcz` foram testados só com arquivos artificiais, feitos a partir da documentação do formato.
+- `.nsz` e `.xcz` já funcionaram com jogos reais, mas em poucos testes. Romfs comprimido e romfs esparso foram testados só com arquivos artificiais, feitos a partir da documentação do formato.
 - Procura jogos na pasta escolhida e nas que estão direto dentro dela, não mais fundo.
 - Sem a opção de conferir, um dump com defeito pode gerar arquivos com defeito.
 - Nos `.nsz` e `.xcz` do tipo *solid*, não dá para escolher as pastas.
 
 ## Próximas versões
 
-A versão 1.3 fecha o primeiro plano. O próximo passo é medir no celular para saber o que vale acelerar, e cuidar do visual e da tradução. É uma intenção, não uma promessa; os detalhes estão no [planejamento](docs/planejamento.md).
+O próximo passo é medir a velocidade no celular para saber o que vale acelerar, e cuidar do visual. É uma intenção, não uma promessa; os detalhes estão no [planejamento](docs/planejamento.md).
 
 ## Relatar erros
 
@@ -78,7 +78,7 @@ cd android
 | Pasta | O que é |
 |---|---|
 | `core/` | leitura dos formatos, criptografia e extração, em Rust |
-| `cli/` | o mesmo extrator para o PC: `cargo run --release -p unromfs-cli` |
+| `cli/` | o mesmo extrator para o PC: `cargo run --release -p unrom-cli` |
 | `jni/` | ponte entre o core e o app |
 | `android/` | o app, em Kotlin e Compose |
 
@@ -89,7 +89,7 @@ O projeto não guarda chave nem senha. Os comandos são para o PowerShell, na ra
 Criar a chave, uma única vez. Guarde cópias dela e da senha: sem as duas, não dá para atualizar o app de quem já instalou.
 
 ```powershell
-& "$env:JAVA_HOME\bin\keytool.exe" -genkeypair -keystore "$HOME\unromfs-release.jks" -alias unromfs -keyalg RSA -keysize 4096 -validity 10000 -dname "CN=UnromFS"
+& "$env:JAVA_HOME\bin\keytool.exe" -genkeypair -keystore "$HOME\unrom-release.jks" -alias unrom -keyalg RSA -keysize 4096 -validity 10000 -dname "CN=Unrom"
 ```
 
 Gerar e assinar; a senha é pedida no terminal:
@@ -99,7 +99,7 @@ android\gradlew.bat -p android assembleRelease
 ```
 
 ```powershell
-& "$env:ANDROID_HOME\build-tools\36.0.0\apksigner.bat" sign --ks "$HOME\unromfs-release.jks" --out unromfs-1.3.0.apk android\app\build\outputs\apk\release\app-release-unsigned.apk
+& "$env:ANDROID_HOME\build-tools\36.0.0\apksigner.bat" sign --ks "$HOME\unrom-release.jks" --out unrom-1.4.0.apk android\app\build\outputs\apk\release\app-release-unsigned.apk
 ```
 
 ## Aviso legal

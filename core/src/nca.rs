@@ -28,10 +28,10 @@ pub struct Nca {
 impl Nca {
     pub fn open(raw: Raw, keys: &Keys) -> io::Result<Self> {
         let Some(hk) = keys.header_key() else {
-            return bad("prod.keys sem header_key");
+            return bad(t!("prod.keys sem header_key", "prod.keys has no header_key"));
         };
         if raw.len() < 0xC00 {
-            return bad("NCA menor que o header");
+            return bad(t!("NCA menor que o header", "NCA is smaller than its header"));
         }
         let mut hdr = raw.read_vec(0, 0xC00)?;
         xts_dec(&hk, &mut hdr[..0x400], 0);
@@ -39,7 +39,7 @@ impl Nca {
             b"NCA3" => xts_dec(&hk, &mut hdr[0x400..], 2),
             // NCA2: each FS header is encrypted on its own as sector 0.
             b"NCA2" => hdr[0x400..].chunks_mut(0x200).for_each(|s| xts_dec(&hk, s, 0)),
-            _ => return bad("header de NCA inválido (header_key errada ou arquivo corrompido)"),
+            _ => return bad(t!("header de NCA inválido (header_key errada ou arquivo corrompido)", "invalid NCA header (wrong header_key or corrupted file)")),
         }
 
         let rev = hdr[0x206].max(hdr[0x220]).saturating_sub(1);
@@ -47,14 +47,14 @@ impl Nca {
         let key = if rights == [0; 16] {
             match (hdr[0x207], keys.key_area_key_app(rev)) {
                 (0, Some(kak)) => Ok(ecb_dec(&kak, hdr[0x320..0x330].try_into().unwrap())),
-                (0, None) => Err(format!("prod.keys sem key_area_key_application_{rev:02x}")),
-                (i, _) => Err(format!("key area {i} não suportada")),
+                (0, None) => Err(t!("prod.keys sem key_area_key_application_{rev:02x}", "prod.keys has no key_area_key_application_{rev:02x}")),
+                (i, _) => Err(t!("key area {i} não suportada", "key area {i} is not supported")),
             }
         } else {
             match (keys.title_key(&rights), keys.titlekek(rev)) {
                 (Some(tk), Some(kek)) => Ok(ecb_dec(&kek, &tk)),
-                (None, _) => Err(format!("title key ausente para rights id {}", hex(&rights))),
-                (_, None) => Err(format!("prod.keys sem titlekek_{rev:02x}")),
+                (None, _) => Err(t!("title key ausente para rights id {}", "no title key for rights id {}", hex(&rights))),
+                (_, None) => Err(t!("prod.keys sem titlekek_{rev:02x}", "prod.keys has no titlekek_{rev:02x}")),
             }
         };
 
@@ -75,10 +75,10 @@ impl Nca {
             return Ok(None);
         };
         if s.fsh[4] == AES_CTR_EX {
-            return bad("seção de update precisa da ROM base");
+            return bad(t!("seção de update precisa da ROM base", "an update section needs the base ROM"));
         }
         if s.whole.sparse.as_ref().is_some_and(|m| m.has_holes()) {
-            return bad("esta ROM vem sem alguns trechos; é preciso um update que os traga");
+            return bad(t!("esta ROM vem sem alguns trechos; é preciso um update que os traga", "this ROM comes without some parts; it needs an update that brings them"));
         }
         s.decompress(View::Section(s.whole.slice(s.off, s.len)?)).map(Some)
     }
@@ -125,12 +125,12 @@ impl Nca {
             let (off, len) = match (fs_type, fsh[3]) {
                 (FS_PFS0, 2) => (u64le(fsh, 0x40), u64le(fsh, 0x48)),
                 (FS_ROMFS, 3) if &fsh[8..12] == b"IVFC" => (u64le(fsh, 0x90), u64le(fsh, 0x98)),
-                (_, h) => return bad(format!("seção {i}: hash type {h} não suportado")),
+                (_, h) => return bad(t!("seção {i}: hash type {h} não suportado", "section {i}: hash type {h} is not supported")),
             };
             let key = match fsh[4] {
                 1 => None,
                 AES_CTR | AES_CTR_EX => Some(self.key.clone().or_else(bad)?),
-                e => return bad(format!("seção {i}: criptografia {e} não suportada")),
+                e => return bad(t!("seção {i}: criptografia {e} não suportada", "section {i}: encryption {e} is not supported")),
             };
             let section = |base, len, ctr_upper, sparse| Section { raw: self.raw.clone(), base, len, key, ctr_upper, sparse };
             let ctr_upper = u64le(fsh, 0x140);

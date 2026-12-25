@@ -23,13 +23,13 @@ pub struct RomFs<S> {
 impl<S: Storage> RomFs<S> {
     pub fn open(r: S) -> io::Result<Self> {
         if r.len() < 0x50 {
-            return bad("RomFS menor que o header");
+            return bad(t!("RomFS menor que o header", "RomFS is smaller than its header"));
         }
         let h = r.read_vec(0, 0x50)?;
         let table = |o: usize| {
             let len = u64le(&h, o + 8);
             if len > r.len().min(MAX_TABLE) {
-                return bad("RomFS: tabela maior que a seção ou grande demais");
+                return bad(t!("RomFS: tabela maior que a seção ou grande demais", "RomFS: table larger than the section or too big"));
             }
             r.read_vec(u64le(&h, o), len as usize)
         };
@@ -39,7 +39,7 @@ impl<S: Storage> RomFs<S> {
         // Every entry is visited at most once in a valid image; more means a cycle.
         let mut budget = dir_table.len() / 0x18 + file_table.len() / 0x20 + 1;
         let mut tick = || {
-            budget = budget.checked_sub(1).ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "RomFS corrompida (ciclo)"))?;
+            budget = budget.checked_sub(1).ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, t!("RomFS corrompida (ciclo)", "corrupted RomFS (loop)")))?;
             io::Result::Ok(())
         };
 
@@ -47,7 +47,7 @@ impl<S: Storage> RomFs<S> {
         let mut stack = vec![(0u32, PathBuf::new())];
         while let Some((d, path)) = stack.pop() {
             if path.as_os_str().len() > MAX_PATH {
-                return bad("RomFS: caminho longo demais");
+                return bad(t!("RomFS: caminho longo demais", "RomFS: path is too long"));
             }
             let (de, _) = entry(&dir_table, d, 0x18)?;
             let mut f = u32le(de, 0xC);
@@ -55,7 +55,7 @@ impl<S: Storage> RomFs<S> {
                 tick()?;
                 let (fe, name) = entry(&file_table, f, 0x20)?;
                 let Some(start) = data.checked_add(u64le(fe, 8)) else {
-                    return bad("RomFS: offset inválido");
+                    return bad(t!("RomFS: offset inválido", "RomFS: invalid offset"));
                 };
                 let size = u64le(fe, 0x10);
                 check_window(start, size, r.len())?;
@@ -143,13 +143,13 @@ fn folder(file: &Path) -> &str {
 /// Fixed part + name of the entry at `off`; the name length is the last u32 of the fixed part.
 fn entry(t: &[u8], off: u32, fixed: usize) -> io::Result<(&[u8], &str)> {
     let o = off as usize;
-    let e = t.get(o..o + fixed).ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "RomFS: entrada fora da tabela"))?;
+    let e = t.get(o..o + fixed).ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, t!("RomFS: entrada fora da tabela", "RomFS: entry outside the table")))?;
     let n = u32le(e, fixed - 4) as usize;
     let name = t
         .get(o + fixed..)
         .and_then(|s| s.get(..n))
-        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "RomFS: nome fora da tabela"))?;
-    let name = std::str::from_utf8(name).map_err(|_| io::Error::new(io::ErrorKind::InvalidData, "RomFS: nome não é UTF-8"))?;
+        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, t!("RomFS: nome fora da tabela", "RomFS: name outside the table")))?;
+    let name = std::str::from_utf8(name).map_err(|_| io::Error::new(io::ErrorKind::InvalidData, t!("RomFS: nome não é UTF-8", "RomFS: name is not UTF-8")))?;
     Ok((e, name))
 }
 

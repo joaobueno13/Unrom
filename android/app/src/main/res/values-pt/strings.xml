@@ -1,0 +1,112 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- For the messages of the Rust core. -->
+    <bool name="english">false</bool>
+
+    <string name="channel_name">Extração</string>
+    <string name="checking">Verificando arquivos…</string>
+    <string name="extracting">Extraindo</string>
+    <string name="done">Extração concluída</string>
+    <string name="cancelling">Cancelando e limpando a saída…</string>
+    <string name="cancelled">Extração cancelada</string>
+    <string name="failed">A extração falhou</string>
+    <string name="cancel">Cancelar</string>
+    <string name="progress">%1$d%% · %2$s de %3$s · %4$s/s</string>
+
+    <string name="cannot_open">%1$s: não foi possível abrir; escolha o arquivo de novo</string>
+    <string name="not_on_device">%1$s: baixe o arquivo para o aparelho primeiro</string>
+    <string name="missing_prod_keys">escolha prod.keys primeiro</string>
+    <string name="timed_out">o Android interrompeu a extração por tempo; deixe o app aberto e tente de novo</string>
+    <string name="interrupted">A extração anterior foi interrompida antes do fim. Se sobrou algo, está em %1$s/unrom-partial; extrair de novo na mesma pasta apaga essa sobra. Se a pasta já tiver exefs, romfs ou dlc, escolha outra.</string>
+    <string name="keys_not_saved">não foi possível guardar as keys</string>
+    <string name="keys_too_big">arquivo de keys grande demais</string>
+    <string name="internal_error">erro interno</string>
+
+    <string name="key_saved">guardada no app</string>
+    <string name="key_required">obrigatória</string>
+    <string name="optional">opcional</string>
+    <string name="game_folder">Pasta do jogo</string>
+    <string name="game_folder_hint">acha sozinho a ROM, o update e as DLCs; ou escolha cada um abaixo</string>
+    <string name="scanning">Procurando jogos…</string>
+    <string name="no_games">nenhum jogo .nsp, .xci, .nsz ou .xcz nesta pasta nem nas pastas dentro dela</string>
+    <string name="which_game">Quais jogos?</string>
+    <string name="no_base">falta a ROM base</string>
+    <string name="with_update">update v%1$d</string>
+    <plurals name="with_dlcs">
+        <item quantity="one">%1$d arquivo de DLC</item>
+        <item quantity="many">%1$d arquivos de DLC</item>
+        <item quantity="other">%1$d arquivos de DLC</item>
+    </plurals>
+    <string name="all_games">Todos os jogos</string>
+    <string name="use">Usar</string>
+    <plurals name="queue">
+        <item quantity="one">Fila com %1$d jogo</item>
+        <item quantity="many">Fila com %1$d jogos, cada um na sua pasta</item>
+        <item quantity="other">Fila com %1$d jogos, cada um na sua pasta</item>
+    </plurals>
+    <string name="queue_position">Jogo %1$d de %2$d · %3$s</string>
+    <string name="queue_result">%1$d de %2$d jogos extraídos</string>
+    <string name="queue_good">%1$s: pronto</string>
+    <string name="queue_bad">%1$s: falhou</string>
+    <string name="more_options">Mais opções</string>
+    <string name="more_options_changed">Mais opções (alteradas)</string>
+    <string name="fewer_options">Menos opções</string>
+    <string name="extract_exefs">Extrair exefs (o código do jogo)</string>
+    <string name="extract_romfs">Extrair romfs (os arquivos do jogo e das DLCs)</string>
+    <string name="romfs_folders">Pastas do romfs</string>
+    <string name="all_folders">Todas as pastas</string>
+    <string name="root_files">Arquivos soltos</string>
+    <string name="no_folders">o romfs deste jogo não tem arquivos</string>
+    <string name="listing_folders">Lendo as pastas do jogo…</string>
+    <plurals name="some_folders">
+        <item quantity="one">só %1$d escolhida</item>
+        <item quantity="many">só %1$d escolhidas</item>
+        <item quantity="other">só %1$d escolhidas</item>
+    </plurals>
+    <string name="verify">Conferir os arquivos antes de extrair (mais lento)</string>
+    <string name="times">Onde o tempo foi: preparar %1$.1f s, ler %2$.1f s, decifrar %3$.1f s, gravar %4$.1f s, criar arquivos %5$.1f s. Ler e gravar andam juntos.</string>
+    <string name="copy_result">Copiar resultado</string>
+    <string name="copy_error">Copiar erro</string>
+    <string name="copied">Copiado</string>
+    <string name="rom">ROM base</string>
+    <string name="rom_hint">arquivo .nsp, .xci, .nsz ou .xcz</string>
+    <string name="update">Update</string>
+    <string name="dlcs">DLCs</string>
+    <string name="out">Saída</string>
+    <string name="out_hint">crie ou escolha uma subpasta; o Android não aceita a pasta Download em si</string>
+    <string name="unsupported_folder">escolha uma pasta da memória interna ou do cartão SD</string>
+    <string name="merge_dlc">Juntar DLCs no mesmo romfs</string>
+    <string name="extract">Extrair</string>
+    <string name="clear">Limpar</string>
+    <string name="clear_item">Limpar %1$s</string>
+
+    <string name="volumes">Onde está o arquivo?</string>
+    <string name="up">Pasta acima</string>
+    <string name="folder">pasta</string>
+    <string name="use_folder">Usar esta pasta</string>
+    <string name="empty_folder">pasta vazia</string>
+    <string name="unreadable_folder">o Android não deixa abrir esta pasta</string>
+    <plurals name="use_files">
+        <item quantity="one">Usar %1$d arquivo</item>
+        <item quantity="many">Usar %1$d arquivos</item>
+        <item quantity="other">Usar %1$d arquivos</item>
+    </plurals>
+
+    <string name="access_title">Acesso a todos os arquivos</string>
+    <string name="access_text">O Unrom lê os jogos e grava milhares de arquivos direto nas pastas do aparelho, e para isso o Android exige esta permissão. Ative-a para o Unrom na próxima tela e volte.</string>
+    <string name="open_settings">Abrir configurações</string>
+    <string name="not_now">Agora não</string>
+
+    <string name="summary">%1$s · %2$s em %3$s · %4$s/s</string>
+    <string name="bundled_update">A ROM já traz um update, que não foi aplicado. Para aplicá-lo, escolha o mesmo arquivo também em Update.</string>
+    <plurals name="files">
+        <item quantity="one">%1$d arquivo</item>
+        <item quantity="many">%1$d arquivos</item>
+        <item quantity="other">%1$d arquivos</item>
+    </plurals>
+    <plurals name="repeated">
+        <item quantity="one">%1$d arquivo apareceu mais de uma vez; ficou o último:</item>
+        <item quantity="many">%1$d arquivos apareceram mais de uma vez; ficou o último. Os primeiros:</item>
+        <item quantity="other">%1$d arquivos apareceram mais de uma vez; ficou o último. Os primeiros:</item>
+    </plurals>
+</resources>

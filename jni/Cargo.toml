@@ -1,14 +1,14 @@
 [package]
-name = "unromfs-jni"
-version = "1.3.0"
+name = "unrom-jni"
+version = "1.4.0"
 license = "MIT"
 edition = "2024"
 
 [lib]
-name = "unromfs"
+name = "unrom"
 crate-type = ["cdylib"]
 
 [target.'cfg(unix)'.dependencies]
-unromfs-core = { path = "../core" }
+unrom-core = { path = "../core" }
 jni = "0.22"
 libc = "0.2"

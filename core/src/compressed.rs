@@ -51,7 +51,7 @@ impl Compressed {
             .iter()
             .map(|e| Block { virt: u64le(e, 0), phys: u64le(e, 8), kind: e[0x10], len: u32le(e, 0x14) })
             .collect();
-        check_order("compressão", blocks.iter().map(|b| b.virt), total)?;
+        check_order(&t!("compressão", "compression"), blocks.iter().map(|b| b.virt), total)?;
         // The table comes after the blocks.
         let data = level.slice(0, u64le(info, 0))?;
         let ends = blocks.iter().skip(1).map(|b| b.virt).chain([total]);
@@ -62,8 +62,8 @@ impl Compressed {
                 LZ4 if end - b.virt <= MAX_BLOCK && b.len as u64 <= MAX_BLOCK => {
                     check_window(b.phys, b.len as u64, data.len())?
                 }
-                LZ4 => return bad("bloco comprimido grande demais"),
-                k => return bad(format!("compressão {k} não suportada")),
+                LZ4 => return bad(t!("bloco comprimido grande demais", "compressed block is too big")),
+                k => return bad(t!("compressão {k} não suportada", "compression {k} is not supported")),
             }
         }
         Ok(Self { data: Arc::new(data), blocks, blocks_end: total, cache: Arc::default(), start: 0, len: total })
@@ -78,7 +78,7 @@ impl Compressed {
         self.data.read_at(b.phys, packed)?;
         match lz4_flex::block::decompress_into(packed, out) {
             Ok(n) if n == out.len() => Ok(()),
-            _ => bad(format!("bloco comprimido corrompido em {:#x}", b.virt)),
+            _ => bad(t!("bloco comprimido corrompido em {:#x}", "corrupted compressed block at {:#x}", b.virt)),
         }
     }
 }

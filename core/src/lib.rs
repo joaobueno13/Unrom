@@ -1,3 +1,6 @@
+#[macro_use]
+pub mod lang;
+
 pub mod bktr;
 pub mod clock;
 pub mod compressed;

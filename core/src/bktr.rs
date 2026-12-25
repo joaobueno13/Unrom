@@ -25,7 +25,7 @@ fn read_relocs(sec: &Section, info: &[u8]) -> io::Result<(Vec<Reloc>, u64)> {
         .iter()
         .map(|e| Reloc { virt: u64le(e, 0), phys: u64le(e, 8), second: u32le(e, 0x10) != 0 })
         .collect();
-    check_order("relocação", relocs.iter().map(|r| r.virt), total)?;
+    check_order(&t!("relocação", "relocation"), relocs.iter().map(|r| r.virt), total)?;
     Ok((relocs, total))
 }
 
@@ -65,11 +65,11 @@ impl Sparse {
 }
 
 fn hole() -> io::Result<()> {
-    bad("falta um trecho na ROM base que o update não traz")
+    bad(t!("falta um trecho na ROM base que o update não traz", "the base ROM is missing a part that the update does not bring"))
 }
 
 fn add(phys: u64, skip: u64) -> io::Result<u64> {
-    phys.checked_add(skip).map_or_else(|| bad("BKTR: offset inválido"), Ok)
+    phys.checked_add(skip).map_or_else(|| bad(t!("BKTR: offset inválido", "BKTR: invalid offset")), Ok)
 }
 
 /// From `offset` on, the update section is encrypted with this counter value, or stored plain.
@@ -107,7 +107,7 @@ impl Patched {
             .collect();
         // The tree's end is only a limit for its entries. Real updates do not make it equal to the
         // table offset (hactool asks for that, Atmosphere does not), so it must not be required.
-        check_order("criptografia", subs.iter().map(|s| s.offset), tree_end.max(u64le(info, 0x20)))?;
+        check_order(&t!("criptografia", "encryption"), subs.iter().map(|s| s.offset), tree_end.max(u64le(info, 0x20)))?;
 
         let data_end = u64le(info, 0);
         Ok(Self { patch, base, relocs: relocs.into(), relocs_end: total, subs, data_end, start: 0, len: total })
@@ -141,7 +141,7 @@ impl Storage for Patched {
             match &self.base {
                 _ if r.second => self.read_patch(phys, part),
                 Some(base) => base.read_at(phys, part),
-                None => bad("update usa dados da base, mas a base não tem RomFS"),
+                None => bad(t!("update usa dados da base, mas a base não tem RomFS", "the update uses data from the base, but the base has no RomFS")),
             }
         })
     }
@@ -175,7 +175,7 @@ pub(crate) fn for_runs<T>(
 /// Reads a bucket table; returns its entries, concatenated, and the end offset it covers.
 pub(crate) fn read_table<S: Storage>(sec: &S, info: &[u8], entry_size: usize) -> io::Result<(Vec<u8>, u64)> {
     if &info[0x10..0x14] != b"BKTR" {
-        return bad("BKTR: magic inválido");
+        return bad(t!("BKTR: magic inválido", "BKTR: invalid magic"));
     }
     let table = sec.slice(u64le(info, 0), u64le(info, 8))?;
     let root = table.read_vec(0, NODE)?;
@@ -188,7 +188,7 @@ pub(crate) fn read_table<S: Storage>(sec: &S, info: &[u8], entry_size: usize) ->
         let bucket = table.read_vec((i * NODE) as u64, NODE)?;
         let n = u32le(&bucket, 4) as usize;
         if n == 0 || n > (NODE - HEADER) / entry_size {
-            return bad(format!("BKTR: bucket com {n} entradas"));
+            return bad(t!("BKTR: bucket com {n} entradas", "BKTR: bucket with {n} entries"));
         }
         entries.extend_from_slice(&bucket[HEADER..HEADER + n * entry_size]);
     }
@@ -199,11 +199,11 @@ pub(crate) fn read_table<S: Storage>(sec: &S, info: &[u8], entry_size: usize) ->
 pub(crate) fn check_order(what: &str, offsets: impl Iterator<Item = u64> + Clone, end: u64) -> io::Result<()> {
     let first = offsets.clone().next();
     if first != Some(0) {
-        return bad(format!("BKTR: tabela de {what}: a primeira entrada começa em {first:#x?}, não em 0"));
+        return bad(t!("BKTR: tabela de {what}: a primeira entrada começa em {first:#x?}, não em 0", "BKTR: {what} table: the first entry starts at {first:#x?}, not at 0"));
     }
     let nexts = offsets.clone().skip(1).chain([end]);
     match offsets.zip(nexts).enumerate().find(|(_, (a, b))| a >= b) {
-        Some((i, (a, b))) => bad(format!("BKTR: tabela de {what}: entrada {i} em {a:#x} não vem antes de {b:#x}")),
+        Some((i, (a, b))) => bad(t!("BKTR: tabela de {what}: entrada {i} em {a:#x} não vem antes de {b:#x}", "BKTR: {what} table: entry {i} at {a:#x} does not come before {b:#x}")),
         None => Ok(()),
     }
 }

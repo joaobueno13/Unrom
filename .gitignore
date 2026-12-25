@@ -20,7 +20,7 @@ icon_*.dat
 /dlc/
 romfs/
 exefs/
-unromfs-incompleto/
+unrom-partial/
 
 # Assinatura do app e senhas
 *.jks

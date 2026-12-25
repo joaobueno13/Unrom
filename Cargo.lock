@@ -323,15 +323,15 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "a2c754d6c33795a1c324727428e5a7dedb5b06195f9890bdbcba760d3e246563"
 
 [[package]]
-name = "unromfs-cli"
-version = "1.3.0"
+name = "unrom-cli"
+version = "1.4.0"
 dependencies = [
- "unromfs-core",
+ "unrom-core",
 ]
 
 [[package]]
-name = "unromfs-core"
-version = "1.3.0"
+name = "unrom-core"
+version = "1.4.0"
 dependencies = [
  "aes",
  "ctr",
@@ -343,12 +343,12 @@ dependencies = [
 ]
 
 [[package]]
-name = "unromfs-jni"
-version = "1.3.0"
+name = "unrom-jni"
+version = "1.4.0"
 dependencies = [
  "jni",
  "libc",
- "unromfs-core",
+ "unrom-core",
 ]
 
 [[package]]

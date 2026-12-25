@@ -21,11 +21,11 @@ const MAX_TABLE: usize = 16 << 20;
 fn read_partition<S: Storage>(f: &S, magic: &[u8; 4], entry_size: usize) -> io::Result<Vec<Entry<S>>> {
     let kind = String::from_utf8_lossy(magic);
     if f.len() < 0x10 {
-        return bad(format!("{kind}: arquivo menor que o header"));
+        return bad(t!("{kind}: arquivo menor que o header", "{kind}: file is smaller than its header"));
     }
     let hdr = f.read_vec(0, 0x10)?;
     if &hdr[0..4] != magic {
-        return bad(format!("{kind}: magic inválido"));
+        return bad(t!("{kind}: magic inválido", "{kind}: invalid magic"));
     }
     let n = u32le(&hdr, 4) as usize;
     let str_size = u32le(&hdr, 8) as usize;
@@ -33,7 +33,7 @@ fn read_partition<S: Storage>(f: &S, magic: &[u8; 4], entry_size: usize) -> io::
         .checked_mul(entry_size)
         .and_then(|t| t.checked_add(str_size))
         .filter(|&t| t <= MAX_TABLE && 0x10 + t as u64 <= f.len())
-        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, format!("{kind}: tabela além do fim ou grande demais")))?;
+        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, t!("{kind}: tabela além do fim ou grande demais", "{kind}: table past the end or too big")))?;
     let table = f.read_vec(0x10, table_len)?;
     let strings = &table[n * entry_size..];
     let data_start = 0x10 + table_len as u64;
@@ -44,10 +44,10 @@ fn read_partition<S: Storage>(f: &S, magic: &[u8; 4], entry_size: usize) -> io::
             let name_bytes = strings
                 .get(u32le(e, 16) as usize..)
                 .and_then(|s| s.split(|&b| b == 0).next())
-                .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, format!("{kind}: nome fora da tabela")))?;
+                .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, t!("{kind}: nome fora da tabela", "{kind}: name outside the table")))?;
             let off = data_start
                 .checked_add(u64le(e, 0))
-                .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, format!("{kind}: offset inválido")))?;
+                .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, t!("{kind}: offset inválido", "{kind}: invalid offset")))?;
             Ok(Entry {
                 name: String::from_utf8_lossy(name_bytes).into_owned(),
                 data: f.slice(off, u64le(e, 8))?,
@@ -90,7 +90,7 @@ pub(crate) mod tests {
         use std::sync::atomic::{AtomicU32, Ordering};
         static N: AtomicU32 = AtomicU32::new(0);
         let p = std::env::temp_dir().join(format!(
-            "unromfs-test-{}-{}",
+            "unrom-test-{}-{}",
             std::process::id(),
             N.fetch_add(1, Ordering::Relaxed)
         ));

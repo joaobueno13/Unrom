@@ -7,7 +7,7 @@ Extrair `romfs/` e `exefs/` de um jogo já com o update aplicado, mais as DLCs, 
 
 ## Comando
 ```
-unromfs-cli extract <rom> <saida> --keys prod.keys [--title-keys title.keys]
+unrom-cli extract <rom> <saida> --keys prod.keys [--title-keys title.keys]
          [--update up.nsp] [--dlc a.nsp --dlc b.nsp] [--merge-dlc]
 ```
 Substitui a forma posicional da Fase 2.

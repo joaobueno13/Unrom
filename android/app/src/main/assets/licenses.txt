@@ -1,5 +1,7 @@
-Licenças das bibliotecas que fazem parte do UnromFS.
-O UnromFS em si é distribuído sob a licença MIT; veja LICENSE no repositório.
+Licenses of the libraries that are part of Unrom, which itself is under the MIT license.
+
+Licenças das bibliotecas que fazem parte do Unrom.
+O Unrom em si é distribuído sob a licença MIT; veja LICENSE no repositório.
 
 ================================================================================
 AndroidX (Activity, Compose, Core, Lifecycle, Material 3 e dependências), Kotlin, kotlinx.coroutines, kotlinx.serialization, JetBrains annotations, Guava ListenableFuture, JSpecify e jni (Rust) — Apache License 2.0
